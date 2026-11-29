@@ -57,7 +57,7 @@ Entries are added here as edge cases or technical quirks are discovered during d
 - **Severity**: Medium
 - **Scenario**: An AI request fails due to rate limits. The user does not know whether the failure is due to their personal API key balance (e.g. OpenAI credits exhausted) or ReadHead's server-level rate limiter.
 - **Workaround / Solution**:
-  - ReadHead server limiter returns **`429 Too Many Requests`** with header `Retry-After: 30` and code `RATE_LIMIT_EXCEEDED`.
+  - ReadHead server limiter returns **`429 Too Many Requests`** with code `RATE_LIMIT_EXCEEDED`. The `Retry-After` value is returned by the limiter and MUST be honored by clients, not assumed (no fixed value is documented here).
   - Upstream provider quota exhaustion is caught by adapter exception mappers and returned as **`502 Bad Gateway`** with code `UPSTREAM_QUOTA_EXCEEDED` and a human-readable guidance message (e.g. *"Your OpenAI account has insufficient credits. Please check platform.openai.com"*).
 
 ### [ISSUE-006] Master Encryption Key Rotation Procedure

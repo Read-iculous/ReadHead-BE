@@ -10,6 +10,7 @@ app/
 │   ├── auth.py                # JWT creation, decode & FastAPI authentication dependencies
 │   ├── database.py            # Async engine, sessionmaker & Base declarative class
 │   ├── redis.py               # Async Redis connection pool & rate limiter configuration
+│   ├── limiter.py             # Redis fixed-window rate limiting with process-local fallback (§2.6)
 │   ├── logging.py             # Structured JSON logger with sensitive data masking
 │   ├── exceptions.py          # Standard domain exceptions and HTTP error handlers
 │   ├── privacy/               # Sensitive Data & Privacy Subsystem (Feature H)

@@ -5,6 +5,8 @@ BE-19 and BE-20 are newly added tasks documented in full but NOT yet implemented
 BE-21, BE-22 and BE-23 are newly added tasks documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-20 are unchanged.
 BE-24, BE-25 and BE-26 are newly added tasks documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-23 are unchanged.
 BE-27 is a newly added task documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-26 are unchanged.
+BE-28, BE-29, BE-30 and BE-31 are newly added tasks documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-27 are unchanged.
+BE-32 is documented in full; its sync-create item was implemented directly on 2026-11-29 (together with the 8s SSE heartbeat) — the remaining logout/settings/quiz mappings are NOT yet implemented (docs complete; code pending) — BE-01→BE-31 are unchanged.
 
 This document defines the complete backend implementation roadmap derived from BRS, SRS, SyRS, OpsCon, and `.docs/`. Every task adheres to a standardized format: **Task Name**, **Description**, **Plan & Codebase**, **Acceptance Criteria**, and **Verification / Screenshot**.
 
@@ -67,6 +69,15 @@ Phase 13: Insights, Export & History Management Hardening (Features I, G extensi
 
 Phase 14: Admin Audit Trail & Portal Hardening (Platform Ops extension)
   └── [BE-27] Admin Audit Logs, Last-Admin Lockout, User Search & Telemetry Error Breakdown
+
+Phase 15: Contract Hardening & Operational Hygiene (Platform Ops extension)
+  ├── [BE-28] Reading History Filters
+  ├── [BE-29] Change Password
+  ├── [BE-30] Maintenance Jobs
+  └── [BE-31] API Contract Hardening
+
+Phase 16: Contract Alignment (BE↔FE error-code mapping)
+  └── [BE-32] Contract Mapping Alignment (Logout, Settings, Quiz Submit; Sync Create implemented 2026-11-29)
 ```
 
 ---
@@ -424,6 +435,7 @@ Phase 14: Admin Audit Trail & Portal Hardening (Platform Ops extension)
 ## Phase 9: Quality Assurance & Integration (NFRs)
 
 ### [BE-17] End-to-End Integration Test Suite & Coverage Baseline
+- **Resolution (2026-11-29)**: This task is **deferred by the user**. Reopening criteria before any production deployment: ≥ 80% whole-app statement coverage, a fault-injection suite, and a load test must all pass. The currently recorded figure in `implementation-status.md` (79.48% — 2,103 / 2,646 statements) does **not** meet the ≥ 80% criterion; this resolution supersedes the conflicting status notes previously spread across `tasks.md`, `implementation-status.md` and the roadmap below.
 - **Feature Reference**: SRS §4.2, `NFR-REL-01~05`, `NFR-SEC-01~08`
 - **Description**: Implement a full end-to-end test suite simulating realistic client user journeys from registration through AI streaming, quiz generation, and data synchronization.
 - **Plan & Codebase**:
@@ -694,3 +706,104 @@ Phase 14: Admin Audit Trail & Portal Hardening (Platform Ops extension)
 - **Verification / Screenshot**:
   - Test: new `tests/integration/test_admin_audit_trail.py` (audit rows per status change, last-admin lockout, admin-on-admin moderation, audit-log filters/pagination, CLI promotion audit row, search LIKE-escape, telemetry `error_breakdown`) and the ban-while-streaming regression re-run in `tests/integration/test_ai_quiz_oauth_admin.py`.
   - Screenshot: Swagger UI showing `GET /admin/audit-logs` items with `old_status`/`new_status` details, the `400 LAST_ADMIN_LOCKOUT` body, and §9.1 telemetry JSON including `error_breakdown`; `\d admin_audit_logs` before/after migration `0008`.
+
+---
+
+## Phase 15: Contract Hardening & Operational Hygiene (Platform Ops extension)
+
+### [BE-28] Reading History Filters
+- **Feature Reference**: Feature I (`FR-HIS-01~06`); `.docs/api/endpoints.md` §7.5; `.docs/api/error-codes.md` (`422 VALIDATION_ERROR`)
+- **Description**: Add optional `from`, `to` and `domain` query filters to `GET /reading/history`. The filters are query-only (no migration, no new columns), compose with the existing `search` parameter under AND semantics, and follow the same conventions as the quiz history filters (§6.3): `YYYY-MM-DD` UTC bounds with a max range of 366 days and IDNA host normalization identical to the domain blacklist.
+- **Plan & Codebase**:
+  - `app/routers/reading.py` + `app/schemas/reading.py`: optional `from`/`to` query params (`YYYY-MM-DD`, UTC, bounds on `visited_at`; range over 366 days → `422 VALIDATION_ERROR`) and optional `domain` (host-normalized with the same helper used by the domain blacklist — IDNA, root-dot strip).
+  - `app/services/reading_service.py`: extend the list query with AND-composed predicates — `visited_at` date range and normalized domain equality — while keeping the existing `search` behavior and pagination counters unchanged.
+  - Update the generated OpenAPI schema for the new optional query params.
+- **Acceptance Criteria**:
+  - `GET /reading/history?from=...&to=...` returns only rows whose `visited_at` falls within the inclusive UTC date bounds; a range over 366 days returns `422 VALIDATION_ERROR`.
+  - `GET /reading/history?domain=Sub.Example.COM` matches the same rows as `domain=example.com` (host normalization applied to the filter value); the filter composes with `search` under AND and with pagination totals.
+  - Omitting all three parameters preserves the existing response byte-for-byte (no behavioral change for current clients).
+- **Verification / Screenshot**:
+  - Test: new filter cases added to the existing reading-history regression files (`tests/integration/test_concurrency_privacy_review.py`, `tests/integration/test_text_email_domain_errors.py` — no dedicated `test_reading_history_api.py` exists).
+  - Screenshot: Swagger UI showing filtered `GET /reading/history` results and the `422 VALIDATION_ERROR` for an over-366-day range.
+
+---
+
+### [BE-29] Change Password
+- **Feature Reference**: Feature A (`FR-ACC-01~06`, `FR-SEC-01~03`); `.docs/api/endpoints.md` §3; `.docs/api/error-codes.md`; `.docs/database/schema.md`
+- **Description**: Add `PATCH /api/v1/users/me/password` allowing a password account to change its own password. The request verifies `current_password` in constant time, validates `new_password` with the same rules as registration (bcrypt, 8–72 bytes, no NUL), and on success revokes ALL auth sessions EXCEPT the current one (revocation reason `security`), keeping the calling session alive. OAuth-only users without a password get `400 NO_PASSWORD_SET` and are directed to the reset-link flow. Every accepted change writes an audit-log entry. No new table is required.
+- **Plan & Codebase**:
+  - `app/schemas/user.py`: `PasswordChangeRequest` (`current_password`, `new_password`) — `new_password` validated like register (8–72 bytes UTF-8, no NUL → `422 VALIDATION_ERROR`).
+  - `app/services/auth_service.py`: verify `current_password` with bcrypt in constant time (wrong → `401 INVALID_CREDENTIALS`); OAuth-only account with no password hash → `400 NO_PASSWORD_SET` (message points to the reset-link flow for first-time password setup, §9.5). On success: rehash with bcrypt, then revoke every `auth_sessions` row of the user except the current session id (`revocation_reason = 'security'`, per auth-flow §2.5 mechanism); the current session and its refresh chain remain valid.
+  - Audit-log: write one `admin_audit_logs` row (`actor_user_id` = the user, `target_user_id` = the user, `action = "password_changed"`, `request_id` from the correlation context).
+  - `app/routers/users.py`: mount `PATCH /api/v1/users/me/password` (auth required).
+  - Update `.docs/api/endpoints.md` §3 (new contract subsection), `.docs/api/error-codes.md` (register `400 NO_PASSWORD_SET`) and `.docs/database/schema.md` (no new table; document the audit action).
+- **Acceptance Criteria**:
+  - Correct `current_password` + valid `new_password` → `200 OK`; the password hash changes; other devices' sessions/refresh tokens are revoked (`security`) while the calling session continues to work without re-login.
+  - Wrong `current_password` → `401 INVALID_CREDENTIALS`; no hash change and no revocation.
+  - Invalid `new_password` (< 8 bytes, > 72 bytes, containing NUL) → `422 VALIDATION_ERROR` before any verification or write.
+  - OAuth-only user (no password hash) → `400 NO_PASSWORD_SET` with guidance to use the reset-link flow; no session is revoked.
+  - An accepted change writes exactly one audit-log row; verification uses constant-time comparison (no timing oracle).
+- **Verification / Screenshot**:
+  - Test: new `tests/integration/test_change_password.py` (happy path + other-session revocation, wrong current password, byte-boundary passwords, NUL rejection, OAuth-only `NO_PASSWORD_SET`, audit row, current-session survival) plus existing auth regressions.
+  - Screenshot: Swagger UI showing `PATCH /users/me/password` `200 OK`, a second device receiving `401 REFRESH_TOKEN_REVOKED` afterwards, and the `400 NO_PASSWORD_SET` body.
+
+---
+
+### [BE-30] Maintenance Jobs
+- **Feature Reference**: Platform Ops (`FR-OPS-01~05`); ADR-020; `.docs/development/deployment.md`; `.docs/database/schema.md` §2.16
+- **Description**: Three idempotent periodic cleanup jobs: (1) purge expired email-verification and password-reset tokens, (2) delete `admin_audit_logs` rows older than 90 days (ADR-020), (3) purge telemetry minute-buckets older than 31 days. All jobs run via a CLI entry point suitable for an external scheduler/cron, execute bounded batch deletes so they never block the request path, and ship with a cron runbook in `deployment.md`.
+- **Plan & Codebase**:
+  - `app/cli/maintenance.py`: one module, three subcommands (`purge-email-tokens`, `purge-audit-logs`, `purge-telemetry-buckets`) plus an `--all` mode; each prints the number of rows affected.
+  - Token purge: delete `email_verification_tokens` / `password_reset_tokens` rows whose `expires_at` is in the past (plus already-consumed rows past a grace window).
+  - Audit purge: batch-delete `admin_audit_logs` where `created_at < now() - 90 days` (ADR-020), deleting in bounded batches (e.g. 5,000 rows per transaction) until fewer than a batch remains.
+  - Telemetry purge: delete middleware minute-bucket rows older than 31 days in the same bounded-batch pattern.
+  - `.docs/development/deployment.md`: cron runbook (suggested daily off-peak schedule, one entry per job), and a note that jobs are idempotent and safe to re-run.
+- **Acceptance Criteria**:
+  - Each job deletes only rows past its threshold and is idempotent (a second immediate run affects 0 rows); a run against an empty set succeeds with 0 affected rows.
+  - Deletes run in bounded batches: no single long transaction over the full table; concurrent request-path queries are never blocked beyond a single batch transaction.
+  - Batch sizes and thresholds are configurable via CLI flags/env; defaults match the documented policy (90 days audit, 31 days telemetry).
+  - The cron runbook exists in `deployment.md` and its commands match the CLI implementation.
+- **Verification / Screenshot**:
+  - Test: new `tests/unit/test_maintenance_jobs.py` or integration cases (seed old/new rows, run each subcommand, assert only expired rows deleted, assert idempotency and batch boundaries).
+  - Screenshot: CLI output showing affected-row counts per subcommand and the cron table from `deployment.md`.
+
+---
+
+### [BE-31] API Contract Hardening
+- **Feature Reference**: Feature J (`FR-SYN-01~08`), Features C & E; `.docs/api/endpoints.md` §5.2, §5.3, §6.1, §6.2, §8.3; `.docs/api/error-codes.md` (`400 UNSUPPORTED_MODEL`); `.docs/development/deployment.md`
+- **Description**: Enforce the documented request-size and input bounds across sync and AI surfaces, and document the SSE production topology: sync batch limits (max 100 mutations, max 256 KB payload, `503 SERVICE_DEGRADED` on user-row-lock contention), provider model whitelist validation (`400 UNSUPPORTED_MODEL`; upstream unknown/deprecated model → `502 UPSTREAM_AI_ERROR`), `page_content` cap of 100 KB on `/ai/stream`, `page_text` cap of 102,400 bytes on quiz generate, `dwell_time_seconds` upper bound of 3600 on proactive-suggest, and the explicit `503 SERVICE_DEGRADED` behavior for ephemeral quiz submits during a Redis outage.
+- **Plan & Codebase**:
+  - `app/schemas/sync.py` + `app/services/sync_service.py`: reject batches with more than 100 mutations or a serialized payload over 256 KB with `422 VALIDATION_ERROR` before applying anything; per-mutation payload fields validated against the same bounds as the REST write paths (`400 INVALID_SYNC_MUTATION` on violation, batch rolled back). Wrap push/pull user-row lock acquisition with the existing wait budget; on timeout return `503 SERVICE_DEGRADED` with `Retry-After`.
+  - `app/core/ai/factory.py` + adapters: per-provider model whitelist; a supplied `model` outside it returns `400 UNSUPPORTED_MODEL` before dispatch; upstream unknown-model/deprecated-model errors map to `502 UPSTREAM_AI_ERROR` carrying the provider message.
+  - `app/schemas/ai.py`: `page_content` ≤ 102,400 bytes (422), `dwell_time_seconds` ≤ 3600 (422); `app/schemas/quiz.py`: `page_text` ≤ 102,400 bytes (422).
+  - `app/services/quiz_service.py`: ephemeral quiz submit with Redis unreachable → `503 SERVICE_DEGRADED` (distinct from the live-Redis `404 QUIZ_NOT_FOUND` expiry case).
+  - `.docs/development/deployment.md`: SSE production topology section (reverse-proxy buffering/stream-timeout settings, worker/stream-slot accounting, max 2 concurrent streams per user) — documentation-only.
+- **Acceptance Criteria**:
+  - A 101-mutation batch and a >256 KB batch both return `422 VALIDATION_ERROR` with zero mutations applied; a 100-mutation batch within 256 KB succeeds.
+  - Push/pull under an artificially held user-row lock returns `503 SERVICE_DEGRADED` with `Retry-After` instead of hanging.
+  - `model: "nonexistent-model"` against any provider returns `400 UNSUPPORTED_MODEL` before dispatch (no quota spent); a mocked upstream unknown-model response surfaces `502 UPSTREAM_AI_ERROR` with the provider message.
+  - Oversized `page_content` (> 100 KB), `page_text` (> 102,400 bytes) and `dwell_time_seconds` (> 3600) each return `422 VALIDATION_ERROR` with the offending `field`.
+  - Ephemeral quiz submit with Redis down returns `503 SERVICE_DEGRADED`; with Redis up but an expired entry it still returns `404 QUIZ_NOT_FOUND`.
+  - `deployment.md` contains the SSE production topology section with no endpoint-behavior changes implied.
+- **Verification / Screenshot**:
+  - Test: new `tests/integration/test_contract_hardening.py` (batch limits, lock contention with a held lock, model whitelist, size caps, Redis-outage quiz submit) plus existing sync/AI regressions.
+  - Screenshot: Swagger UI showing the `422 VALIDATION_ERROR` bodies with `field` attribution, the `400 UNSUPPORTED_MODEL` body, and the `503 SERVICE_DEGRADED` + `Retry-After` response.
+
+---
+
+## Phase 16: Contract Alignment (BE↔FE error-code mapping)
+
+### [BE-32] Contract Mapping Alignment (Logout, Settings, Quiz Submit)
+- **Feature Reference**: Feature A, Features B/J, Feature F; `.docs/api/endpoints.md` §2.6, §3.4, §6.2; `.docs/api/error-codes.md` (`401 REFRESH_TOKEN_MISMATCH`, `409 SETTINGS_VERSION_CONFLICT`, `400 INVALID_PROVIDER_MODEL_PAIR`, `422 INVALID_ANSWER_SET`)
+- **Description**: Align three already-documented contracts with their FE-agreed error codes/mappings. (The fourth original item — sync push `create` mutations without `base_version` — was **implemented directly on 2026-11-29** in `app/schemas/sync.py` + `app/services/sync_service.py`, including the duplicate-`create` → `409 SYNC_CONFLICT` behavior; see endpoints §8.2. The same batch also implemented the 8-second SSE heartbeat comments in the stream generator (`app/services/ai_service.py`, deployment.md §6) and the provider-usage parsing prerequisite note (BE-20 relabel: `done` emits `total_tokens: null` until usage parsing lands).) No new tables and no migration for the remaining three items; error-mapping and schema-validation changes only.
+- **Plan & Codebase**:
+  1. **Logout cross-session → `401 REFRESH_TOKEN_MISMATCH`** (currently `403 FORBIDDEN_RESOURCE`): `app/services/auth_service.py` + `app/routers/auth.py` (`POST /auth/logout`) — when the presented refresh token decodes successfully but its `sub`/`sid` do not match the access token's principal/session, raise `401 REFRESH_TOKEN_MISMATCH` with the uniform anti-enumeration body (endpoints §2.6) instead of `403 FORBIDDEN_RESOURCE`. Handling of undecodable tokens (`401 TOKEN_INVALID`) is unchanged.
+  2. **Stale settings version → `409 SETTINGS_VERSION_CONFLICT` + `400 INVALID_PROVIDER_MODEL_PAIR`** (currently `409 SYNC_CONFLICT`): `app/services/user_service.py` + `app/routers/users.py` (`PATCH /users/me/settings`, including the shared PATCH/sync normalization helper) — a version mismatch under the user lock returns `409 SETTINGS_VERSION_CONFLICT` carrying the server record and the client's submitted `version` (endpoints §3.4); a resulting `default_model` outside `default_provider`'s supported set returns `400 INVALID_PROVIDER_MODEL_PAIR` with `field="default_model"` before any write. `409 SYNC_CONFLICT` remains for sync push mutations.
+  3. **Quiz submit answer-set → `422 INVALID_ANSWER_SET`** (currently `422 VALIDATION_ERROR`): `app/schemas/quiz.py` + `app/services/quiz_service.py` (`POST /quiz/{quiz_id}/submit`) — answer sets that do not exactly map the generated questions (missing answers, extra answers, a `question_id` not belonging to the quiz) return `422 INVALID_ANSWER_SET` with `field="answers"` before grading and without consuming the attempt. The already-submitted guard keeps precedence — it is checked before answer-set validation (endpoints §6.2). Answer-value type/range violations remain `422 VALIDATION_ERROR`.
+- **Acceptance Criteria**:
+  - The three remaining mappings above return exactly the documented codes/bodies; after implementation the "current implementation returns X" notes for these cases are removed from `endpoints.md`/`error-codes.md`.
+  - No behavior change for non-mapped cases (own-session logout, non-stale versions, well-formed answer sets, `update`/`delete` sync mutations with `base_version`).
+  - Existing regression suites pass unchanged apart from the updated assertions for the re-mapped responses.
+- **Verification / Screenshot**:
+  - Test: new `tests/integration/test_contract_mapping_alignment.py` (cross-session logout 401, settings conflict/pair codes, quiz answer-set 422 + already-submitted precedence) plus existing auth/settings/quiz regression files. (The sync `create` acceptance moved out with the item — covered by `tests/integration/test_final_fixes.py` since the 2026-11-29 implementation.)
+  - Screenshot: Swagger UI showing the `401 REFRESH_TOKEN_MISMATCH`, `409 SETTINGS_VERSION_CONFLICT` and `422 INVALID_ANSWER_SET` bodies.

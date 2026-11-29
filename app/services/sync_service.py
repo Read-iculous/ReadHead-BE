@@ -19,7 +19,12 @@ from app.models.highlight import Highlight
 from app.models.user_setting import UserSetting
 from app.schemas.common import public, validate_postgres_text
 from app.schemas.reading import HighlightCreate
-from app.schemas.sync import SyncPullRequest, SyncPushRequest
+from app.schemas.sync import (
+    SyncConversationCreate,
+    SyncMutation,
+    SyncPullRequest,
+    SyncPushRequest,
+)
 from app.schemas.user import UserSettingUpdateRequest
 from app.services.common import (
     CONVERSATION_FIELDS,
@@ -34,6 +39,31 @@ ENTITIES: dict[str, tuple[Any, tuple[str, ...]]] = {
     "highlight": (Highlight, HIGHLIGHT_FIELDS),
     "settings": (UserSetting, SETTINGS_FIELDS),
 }
+
+
+def create_values(mutation: SyncMutation) -> dict[str, Any]:
+    """Validate `create` payloads against the same bounds as REST write paths."""
+    from pydantic import ValidationError
+
+    try:
+        if mutation.entity_type == "conversation":
+            allowed = {"title", "page_url", "page_title", "reading_session_id"}
+            if set(mutation.payload) - allowed:
+                raise ValueError("Unsupported conversation fields")
+            return SyncConversationCreate(**mutation.payload).model_dump(
+                exclude_unset=True
+            )
+        if mutation.entity_type == "highlight":
+            allowed = {"page_url", "highlighted_text", "user_note", "color"}
+            if set(mutation.payload) - allowed:
+                raise ValueError("Unsupported highlight fields")
+            return HighlightCreate(**mutation.payload).model_dump(exclude_unset=True)
+        # Settings rows are provisioned at registration; a create is a duplicate.
+        raise ValueError("Settings entities cannot be created")
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise AppException(
+            400, "INVALID_SYNC_MUTATION", "Invalid entity fields"
+        ) from exc
 
 
 def encode_cursor(value: dict) -> str:
@@ -190,6 +220,34 @@ async def push(principal: Principal, data: SyncPushRequest) -> dict:
                 )
                 .execution_options(populate_existing=True)
             )
+            if mutation.action == "create":
+                if row is not None:
+                    # Any existing row, tombstoned included, blocks the create.
+                    raise AppException(
+                        409,
+                        "SYNC_CONFLICT",
+                        "Entity already exists",
+                        server_record=public(row, fields),
+                        client_version=mutation.base_version,
+                    )
+                created_values = create_values(mutation)
+                created = model(
+                    id=mutation.entity_id,
+                    user_id=principal.user_id,
+                    version=1,
+                    created_at=stamp,
+                    updated_at=stamp,
+                    **created_values,
+                )
+                db.add(created)
+                await db.flush()
+                changed.append(
+                    dict(
+                        entity_type=mutation.entity_type,
+                        record=public(created, fields),
+                    )
+                )
+                continue
             if row is None:
                 raise AppException(
                     400, "INVALID_SYNC_MUTATION", "Unknown or unowned sync entity"

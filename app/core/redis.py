@@ -198,15 +198,18 @@ class StreamLease:
                 now + 30,
             )
             if result:
-                code = (
-                    "CONVERSATION_BUSY"
-                    if result == 2
-                    else "STREAM_CONCURRENCY_EXCEEDED"
-                )
+                if result == 2:
+                    raise AppException(
+                        409,
+                        "CONVERSATION_BUSY",
+                        "Conversation or stream limit is busy",
+                    )
                 raise AppException(
-                    409 if result == 2 else 429,
-                    code,
+                    429,
+                    "STREAM_CONCURRENCY_EXCEEDED",
                     "Conversation or stream limit is busy",
+                    # Slot lease TTL: a slot frees within 30s (endpoints §5.2).
+                    headers={"Retry-After": "30"},
                 )
             self.task = asyncio.create_task(self._heartbeat())
         except RedisError:

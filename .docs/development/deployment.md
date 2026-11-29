@@ -57,3 +57,20 @@ The API is packaged using the repository root `Dockerfile`; environment configur
 - Rolling deploys rely on the shared PostgreSQL/Redis state, so workers of the old and new version may run concurrently only when both tolerate the same schema — keep additive migrations separate from code that uses them (deploy schema first, code second).
 - Encryption key changes are **not** a deploy event: they follow the Zero-Downtime Rotation Runbook in `commands.md` (dual keyring → writer switch → batch re-encryption → verification), independent of image releases.
 - For data-level rollback and host loss, use the Backup & Restore Runbook in `commands.md` (RTO/RPO targets are placeholders pending approval).
+
+## 6. SSE in Production Topology (added 2026-11-29)
+
+- **Reverse proxy must disable response buffering**: an SSE stream must not be buffered by the edge. Set `X-Accel-Buffering: no` (nginx) or the equivalent (`proxy_buffering off;`, or the matching setting for your proxy/CDN) for streaming routes; otherwise tokens arrive in large bursts or not at all until the stream ends.
+- **Proxy read timeout must exceed 180 seconds**: the maximum SSE stream duration is 180 seconds, so proxy read/idle timeouts must be configured strictly above that value (`proxy_read_timeout` > 180s on nginx, or equivalent), including any intermediate LB. A shorter timeout silently truncates valid streams mid-flight.
+- **Heartbeats vs LB idle detection**: the backend emits a heartbeat every 8 seconds on open streams. Load-balancer health checks and idle-timeout policies must NOT count a stream that is still receiving heartbeats as idle — treat active heartbeat traffic as liveness for as long as the stream runs (bounded by the 180 s maximum).
+- **Rolling deploy: graceful shutdown drain (SIGTERM)**:
+  1. On `SIGTERM` the process stops accepting NEW stream requests immediately (admission refuses while draining) but lets already-running streams continue up to a **grace period (proposed: 30 seconds)** before force-closing them.
+  2. When the grace period expires, open streams are closed without a terminal `done` event — clients observe a **silent disconnect** and must **retry from the beginning** of the request (no resume semantics in the MVP). This matches the FE retry contract in FE ADR-09: silent disconnect → client re-issues the full request; partial text saved under the standard-mode interruption rules (ISSUE-001) is treated as conversation history, not as a resumable stream.
+
+## 7. Deployment Hardening (ISSUE-038)
+
+Per `.docs/knowledge/known-issues.md` ISSUE-038, the following are **deployment responsibilities, not application code**:
+
+- **Request body size (413)**: configure a total body-size limit at the reverse proxy (`client_max_body_size` on nginx or equivalent) so oversized payloads are rejected with `413` before reaching ASGI. The application bounds per-field sizes only; a full-body 413 guard does not exist in app code.
+- **Proxy headers**: run Uvicorn with `--proxy-headers --forwarded-allow-ips=<trusted proxies>` (Dockerfile command or uvicorn config) so public auth rate limiting uses the real client address instead of the proxy's IP — without this, every client shares one rate bucket.
+- **WAF / network-layer filtering**: volumetric DDoS and similar network-layer attacks are outside the in-process/Redis limiter's reach; consider a CDN/WAF or infrastructure-level filtering. This is a deployment-layer decision and remains outside the application boundary.
