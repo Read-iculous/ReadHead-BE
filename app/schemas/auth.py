@@ -58,6 +58,54 @@ class TokenRefreshRequest(RequestModel):
     refresh_token: SecretStr = Field(min_length=1, max_length=4096)
 
 
+class VerifyEmailResendRequest(RequestModel):
+    """Re-request a verification email; optional when authenticated (§2.7.1)."""
+
+    email: PostgresText | None = Field(None, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def normalized_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = normalize_email(value)
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Invalid email address")
+        return value
+
+
+class VerifyEmailRequest(RequestModel):
+    """Consume the token from the emailed verification link (§2.7.2)."""
+
+    token: SecretStr = Field(min_length=1, max_length=512)
+
+
+class ForgotPasswordRequest(RequestModel):
+    """Request a password reset link without revealing account existence."""
+
+    email: PostgresText = Field(max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def normalized_email(cls, value: str) -> str:
+        value = normalize_email(value)
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Invalid email address")
+        return value
+
+
+class ResetPasswordRequest(RequestModel):
+    """Set a new password with the emailed reset token (§2.7.4)."""
+
+    token: SecretStr = Field(min_length=1, max_length=512)
+    new_password: SecretStr
+
+    @field_validator("new_password")
+    @classmethod
+    def valid_password(cls, value: SecretStr) -> SecretStr:
+        return validate_bcrypt_password(value, minimum=8)
+
+
 class GoogleAuthRequest(RequestModel):
     """Google Identity token."""
 

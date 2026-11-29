@@ -241,7 +241,7 @@ All paginated list endpoints share one convention:
 - **Error codes**: `401 REFRESH_TOKEN_MISMATCH` (refresh token belongs to another session/user — see above), `401 TOKEN_INVALID` (unknown, expired or malformed refresh token), `422 VALIDATION_ERROR` (missing/malformed body).
 - **Status**: the `401 REFRESH_TOKEN_MISMATCH` mapping is planned — BE-32; the current implementation returns `403 FORBIDDEN_RESOURCE` for a cross-session token.
 
-### 2.7 Email Verification & Password Reset (`/api/v1/auth` — Feature A, BE-19)
+### 2.7 Email Verification & Password Reset (`/api/v1/auth` — Feature A, BE-19 — **implemented 2026-11-29**)
 All four endpoints share anti-enumeration discipline: responses never reveal whether an email address is registered, already verified or awaiting verification. Rate limits combine the shared `AUTH_REQUESTS_PER_MINUTE` bucket (20/min per client identity) with the per-email resend cap (default 3/hour). Email delivery uses Resend and is fire-and-forget: mail failures never fail the HTTP response (see auth-flow §2.7–2.8).
 
 #### 2.7.1 POST `/api/v1/auth/verify-email/resend`
@@ -400,7 +400,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
   Shape per `UserSettingResponse` in `app/schemas/responses.py`; the planned `ui_language`/`personalization_consent` fields (§3.3 status) are added by BE-21/BE-23.
 
-### 3.5 PATCH `/api/v1/users/me` (Profile & Email Change — BE-19)
+### 3.5 PATCH `/api/v1/users/me` (Profile & Email Change — BE-19, **implemented 2026-11-29**)
 - **Description**: Update profile fields. `full_name` (display name) is a simple write. Changing `email` is a verified transition:
   - The request MUST include `current_password` for password accounts (OAuth-only accounts omit it); it is verified with bcrypt before any change. Wrong password → `401 INVALID_CREDENTIALS`.
   - The new email is normalized (`strip().casefold()`) and must satisfy the 255-character bound and uniqueness; duplicates → `409 EMAIL_ALREADY_EXISTS`.
@@ -1426,7 +1426,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-### 9.5 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19)
+### 9.5 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19, **implemented 2026-11-29**)
 - **Description**: Lets an administrator trigger the same password-reset email a user would receive from "forgot password", backing the admin portal's reset-password-link button. The link/token mechanics, TTL (30 minutes, ADR-021) and revocation semantics are identical to `POST /auth/forgot-password` (§2.7.3): the user sets the new password themselves via `POST /auth/reset-password`; admins never set or view passwords.
 - **Anti-abuse**: Response is neutral regardless of the target's existence/state (same anti-enumeration rule). Shares the per-email resend cap (3/hour) and logs the admin actor for audit. Rate-limited by the shared auth bucket plus the per-email cap.
 - **OAuth-only accounts (planned — BE-19)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email instead informs the user that the account signs in via a social provider and provides a link that lets them set a password for the first time (dual-auth); no reset token is issued against a nonexistent credential. (Dual-auth semantics align with BE-29's `NO_PASSWORD_SET` guidance; the endpoint itself ships with BE-19.)

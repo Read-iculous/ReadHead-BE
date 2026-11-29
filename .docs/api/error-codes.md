@@ -29,7 +29,7 @@ Each code carries a **Status**: `Live` (implemented), `Planned` / `Planned (BE-x
 | `401` | `REFRESH_TOKEN_MISMATCH` | Refresh token decodes but belongs to a different session than the access token's `sid` (`POST /auth/logout`). Anti-enumeration: uniform 401 revealing nothing about other sessions. Current implementation returns `403 FORBIDDEN_RESOURCE`; planned to align (endpoints §2.6) | Planned (BE-32) |
 | `401` | `USER_SUSPENDED` | Account has been suspended or banned by administrator | Live |
 | `403` | `ACCOUNT_INACTIVE` | Account has been deactivated | Reserved |
-| `403` | `EMAIL_NOT_VERIFIED` | Account email has not been verified. The **OAuth path is Live**: OAuth sign-in where the identity provider indicates the email is not verified returns this code (`POST /auth/oauth/google`, implemented in the OAuth account-lookup path). The **password-login gate is planned — BE-19**: password login of a registered-but-unverified account (`POST /auth/login`, response will include `can_resend: true`). Resolution: `POST /auth/verify-email/resend` then `POST /auth/verify-email` (resend/verify endpoints also planned — BE-19) | Partial — OAuth path Live; login gate Planned (BE-19) |
+| `403` | `EMAIL_NOT_VERIFIED` | Account email has not been verified. The **OAuth path is Live** (OAuth sign-in where the identity provider indicates the email is not verified returns this code at `POST /auth/oauth/google`). The **password-login gate is Live since BE-19**: password login of a registered-but-unverified account (`POST /auth/login`, response includes `can_resend: true`). Resolution: `POST /auth/verify-email/resend` then `POST /auth/verify-email` | Live (BE-19) |
 | `403` | `FORBIDDEN_RESOURCE` | User does not own the requested resource | Live |
 
 ### 2.2 Validation & Client Errors (`400`, `422`)
@@ -47,14 +47,14 @@ Each code carries a **Status**: `Live` (implemented), `Planned` / `Planned (BE-x
 | `400` | `INVALID_PROVIDER_MODEL_PAIR` | Settings `default_model` does not belong to `default_provider`'s supported model set (`PATCH /users/me/settings`, `field="default_model"`); an unsupported provider string keeps `UNSUPPORTED_PROVIDER` | Planned (BE-32) |
 | `422` | `INVALID_ANSWER_SET` | Quiz submit answer set does not map the generated questions — missing answers, extra answers or a `question_id` not belonging to the quiz (`POST /quiz/{id}/submit`); rejected before grading without consuming the attempt. Answer-value type/range violations remain `VALIDATION_ERROR`. Current implementation returns `422 VALIDATION_ERROR`; planned to align (endpoints §6.2) | Planned (BE-32) |
 
-#### Email Verification & Password Reset (`400` — Feature A, planned — BE-19)
-Token semantics: unknown/already-consumed → `*_INVALID`; known-but-past-expiry → `*_EXPIRED`. Plaintext tokens exist only in email links; the database stores SHA-256 hashes only. **All four codes below are planned — BE-19; not yet implemented.**
+#### Email Verification & Password Reset (`400` — Feature A, implemented BE-19)
+Token semantics: unknown/already-consumed → `*_INVALID`; known-but-past-expiry → `*_EXPIRED`. Plaintext tokens exist only in email links; the database stores SHA-256 hashes only. **All four codes below are Live since BE-19 (2026-11-29).**
 | HTTP Status | Error Code | Description | Status |
 |---|---|---|---|
-| `400` | `VERIFICATION_TOKEN_EXPIRED` | Verification token known but past its 24h TTL (`POST /auth/verify-email`); user must request a resend (planned — BE-19) | Planned (BE-19) |
-| `400` | `VERIFICATION_TOKEN_INVALID` | Verification token unknown or already consumed (single use) (`POST /auth/verify-email`) (planned — BE-19) | Planned (BE-19) |
-| `400` | `RESET_TOKEN_EXPIRED` | Password reset token known but past its 30-minute TTL (`POST /auth/reset-password`); user must request a new link (planned — BE-19) | Planned (BE-19) |
-| `400` | `RESET_TOKEN_INVALID` | Password reset token unknown or already consumed (single use) (`POST /auth/reset-password`) (planned — BE-19) | Planned (BE-19) |
+| `400` | `VERIFICATION_TOKEN_EXPIRED` | Verification token known but past its 24h TTL (`POST /auth/verify-email`); user must request a resend | Live (BE-19) |
+| `400` | `VERIFICATION_TOKEN_INVALID` | Verification token unknown or already consumed (single use) (`POST /auth/verify-email`) | Live (BE-19) |
+| `400` | `RESET_TOKEN_EXPIRED` | Password reset token known but past its 30-minute TTL (`POST /auth/reset-password`); user must request a new link | Live (BE-19) |
+| `400` | `RESET_TOKEN_INVALID` | Password reset token unknown or already consumed (single use) (`POST /auth/reset-password`) | Live (BE-19) |
 
 ### 2.3 Not Found (`404`)
 | HTTP Status | Error Code | Description | Status |

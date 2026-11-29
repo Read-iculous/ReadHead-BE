@@ -17,6 +17,7 @@ from app.core.auth import Principal
 from app.core.config import get_settings
 from app.core.database import transaction
 from app.core.exceptions import AppException
+from app.core.limiter import enforce_email_budget
 from app.core.security import (
     decode_token,
     hash_password,
@@ -26,20 +27,59 @@ from app.core.security import (
     verify_password,
 )
 from app.models.auth_session import AuthSession
+from app.models.email_token import EmailVerificationToken, PasswordResetToken
 from app.models.refresh_token import RefreshToken
 from app.models.user import OAuthAccount, User
 from app.models.user_setting import UserSetting
-from app.schemas.auth import UserLoginRequest, UserRegisterRequest
+from app.schemas.auth import (
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
+    UserLoginRequest,
+    UserRegisterRequest,
+    VerifyEmailRequest,
+    VerifyEmailResendRequest,
+)
 from app.schemas.common import public
 from app.schemas.oauth import GitHubEmail, GitHubIdentity, GitHubToken, GoogleIdentity
+from app.services import email_service
 from app.services.common import USER_FIELDS, lock_user, sync_stamp
 
 DUMMY_HASH = hash_password("unavailable-account-password")
 
 
+async def _create_verification_token(db: AsyncSession, user_id: UUID) -> str:
+    """Persist one hashed verification token; return the plaintext link value."""
+    cfg = get_settings()
+    plaintext = secrets.token_urlsafe(32)
+    db.add(
+        EmailVerificationToken(
+            user_id=user_id,
+            token_hash=token_hash(plaintext),
+            expires_at=utcnow() + timedelta(hours=cfg.verification_token_ttl_hours),
+        )
+    )
+    return plaintext
+
+
+async def _create_reset_token(db: AsyncSession, user_id: UUID) -> str:
+    """Persist one hashed reset token; return the plaintext link value."""
+    cfg = get_settings()
+    plaintext = secrets.token_urlsafe(32)
+    db.add(
+        PasswordResetToken(
+            user_id=user_id,
+            token_hash=token_hash(plaintext),
+            expires_at=utcnow()
+            + timedelta(minutes=cfg.password_reset_token_ttl_minutes),
+        )
+    )
+    return plaintext
+
+
 async def register(data: UserRegisterRequest) -> dict:
-    """Create a unique account and its default versioned settings."""
+    """Create a unique account, its default settings and a verification email."""
     hashed = await asyncio.to_thread(hash_password, data.password.get_secret_value())
+    token = None
     try:
         async with transaction() as db:
             user = User(
@@ -50,11 +90,19 @@ async def register(data: UserRegisterRequest) -> dict:
             stamp = await sync_stamp(db, user.id)
             db.add(UserSetting(user_id=user.id, updated_at=stamp))
             await db.flush()
-            return {"data": public(user, USER_FIELDS)}
+            token = await _create_verification_token(db, user.id)
+            body = public(user, USER_FIELDS)
+            # Provisional dispatch outcome; mail errors can only downgrade this
+            # to a sanitized log, never a failed registration.
+            body["verification_email_sent"] = email_service.configured()
     except IntegrityError as exc:
         raise AppException(
             409, "EMAIL_ALREADY_EXISTS", "Email is already registered", "email"
         ) from exc
+    if token:
+        # Fire-and-forget after the user commit; never blocks the 201.
+        email_service.dispatch("verification", data.email, token)
+    return {"data": body}
 
 
 async def issue_session(db: AsyncSession, user: User, device: str | None) -> dict:
@@ -98,7 +146,162 @@ async def login(data: UserLoginRequest, device: str | None) -> dict:
             raise AppException(
                 401, "INVALID_CREDENTIALS", "Incorrect email or password"
             )
+        if not user.is_verified:
+            # Mandatory verification gate (§2.7): no auth_sessions row is created.
+            raise AppException(
+                403,
+                "EMAIL_NOT_VERIFIED",
+                "Verify your email address before signing in",
+                can_resend=True,
+            )
         return await issue_session(db, user, device)
+
+
+async def email_for_principal(principal: Principal) -> str | None:
+    """Resolve the authenticated caller's current address for resend (§2.7.1)."""
+    async with transaction() as db:
+        user = await db.get(User, principal.user_id)
+        return user.email if user else None
+
+
+async def verify_email(data: VerifyEmailRequest) -> dict:
+    """Consume a verification token with idempotent already-verified semantics."""
+    digest = token_hash(data.token.get_secret_value())
+    async with transaction() as db:
+        row = await db.scalar(
+            select(EmailVerificationToken)
+            .where(EmailVerificationToken.token_hash == digest)
+            .with_for_update()
+        )
+        if row and secrets.compare_digest(row.token_hash, digest):
+            user = await db.get(User, row.user_id)
+            if user and user.is_verified:
+                # Replayed link on a verified account stays a neutral success.
+                return {
+                    "data": {"verified": True},
+                    "message": "Email already verified.",
+                }
+            if row.used_at:
+                raise AppException(
+                    400,
+                    "VERIFICATION_TOKEN_INVALID",
+                    "Verification token is not recognized",
+                )
+            if row.expires_at <= utcnow():
+                raise AppException(
+                    400,
+                    "VERIFICATION_TOKEN_EXPIRED",
+                    "Verification token has expired",
+                )
+            if user is None:
+                raise AppException(
+                    400,
+                    "VERIFICATION_TOKEN_INVALID",
+                    "Verification token is not recognized",
+                )
+            row.used_at = utcnow()
+            user.is_verified = True
+            return {
+                "data": {"verified": True},
+                "message": "Email verified. You can now sign in.",
+            }
+        raise AppException(
+            400,
+            "VERIFICATION_TOKEN_INVALID",
+            "Verification token is not recognized",
+        )
+
+
+async def resend_verification(data: VerifyEmailResendRequest) -> dict:
+    """Re-send the verification email under a per-address hourly budget."""
+    cfg = get_settings()
+    if data.email is None:
+        # Unauthenticated callers must supply the address; nothing is revealed.
+        return {
+            "data": None,
+            "message": "If that address can be verified, a new email has been sent.",
+        }
+    await enforce_email_budget(data.email, cfg.verification_resend_limit_per_hour)
+    token = None
+    async with transaction() as db:
+        user = await db.scalar(
+            select(User).where(User.email == data.email.strip().casefold())
+        )
+        if user and not user.is_verified:
+            token = await _create_verification_token(db, user.id)
+    if token:
+        email_service.dispatch("verification", data.email, token)
+    return {
+        "data": None,
+        "message": "If that address can be verified, a new email has been sent.",
+    }
+
+
+async def forgot_password(data: ForgotPasswordRequest) -> dict:
+    """Always answer neutrally under a per-address budget (anti-enumeration)."""
+    cfg = get_settings()
+    await enforce_email_budget(data.email, cfg.verification_resend_limit_per_hour)
+    # Constant work discriminator: unknown addresses burn the same bcrypt cost.
+    await asyncio.to_thread(verify_password, "timing-equalizer", DUMMY_HASH)
+    token = None
+    kind = ""
+    async with transaction() as db:
+        user = await db.scalar(
+            select(User).where(User.email == data.email.strip().casefold())
+        )
+        if user:
+            if user.hashed_password:
+                token = await _create_reset_token(db, user.id)
+                kind = "reset"
+            else:
+                # OAuth-only account: no reset token against a missing credential.
+                kind = "oauth_no_password"
+    if token:
+        email_service.dispatch("reset", data.email, token)
+    elif kind:
+        email_service.dispatch(kind, data.email)
+    return {
+        "data": None,
+        "message": "If an account exists for that address, a reset link has been sent.",
+    }
+
+
+async def reset_password(data: ResetPasswordRequest) -> dict:
+    """Consume the reset token, set the new hash and revoke every session."""
+    digest = token_hash(data.token.get_secret_value())
+    async with transaction() as db:
+        row = await db.scalar(
+            select(PasswordResetToken)
+            .where(PasswordResetToken.token_hash == digest)
+            .with_for_update()
+        )
+        if row and secrets.compare_digest(row.token_hash, digest):
+            if row.used_at:
+                raise AppException(
+                    400, "RESET_TOKEN_INVALID", "Reset token is not recognized"
+                )
+            if row.expires_at <= utcnow():
+                raise AppException(
+                    400, "RESET_TOKEN_EXPIRED", "Reset token has expired"
+                )
+            user = await lock_user(db, row.user_id)
+            row.used_at = utcnow()
+            user.hashed_password = await asyncio.to_thread(
+                hash_password, data.new_password.get_secret_value()
+            )
+            sids = await revoke_sessions(db, user.id, "security")
+        else:
+            raise AppException(
+                400, "RESET_TOKEN_INVALID", "Reset token is not recognized"
+            )
+    for sid in sids:
+        # In-flight streams terminate; all devices must sign in again (§2.5/§2.8).
+        await redis.mark_session_revoked(str(sid))
+        await redis.purge_grace(str(sid))
+    return {
+        "data": None,
+        "message": "Password updated. Please sign in again on all devices.",
+    }
 
 
 async def checked_session(

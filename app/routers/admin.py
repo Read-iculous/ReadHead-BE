@@ -6,7 +6,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 
 from app.core.auth import Principal, require_admin
+from app.core.logging import request_id_context
 from app.schemas.admin import UserStatusUpdateRequest
+from app.schemas.responses import Envelope
 from app.services import admin_service
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
@@ -38,6 +40,18 @@ async def status(
 ) -> dict:
     """Suspend, ban or reactivate another account."""
     return await admin_service.set_status(current, id, data)
+
+
+@router.post(
+    "/users/{id}/send-reset-link",
+    response_model=Envelope[None],
+    response_model_exclude_none=False,
+)
+async def send_reset_link(
+    id: UUID, current: Principal = Depends(require_admin)
+) -> dict:
+    """Email a password reset link to one target account (BE-19, §9.5)."""
+    return await admin_service.send_reset_link(current, id, request_id_context.get())
 
 
 @router.get("/feedback")

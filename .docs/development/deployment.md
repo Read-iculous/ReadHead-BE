@@ -11,7 +11,7 @@ The API is packaged using the repository root `Dockerfile`; environment configur
    docker build -t readhead-be:<version> .
    ```
 2. Supply configuration at runtime via environment variables (`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET_KEY`, `ENCRYPTION_MASTER_KEYS`, `CURRENT_KEY_VERSION`, `RESEND_API_KEY`, `MAIL_FROM_ADDRESS`, `APP_BASE_URL`, ports — full registry in `.docs/technical/environment-variables.md`). Do not copy a `.env` file into the image; the local `.env` is git-ignored development material.
-   - **Note (planned — BE-19)**: the email variables (`RESEND_API_KEY`, `MAIL_FROM_ADDRESS`, `APP_BASE_URL`, `VERIFICATION_TOKEN_TTL_HOURS`, `PASSWORD_RESET_TOKEN_TTL_MINUTES`, `VERIFICATION_RESEND_LIMIT_PER_HOUR`) are **not yet read by `config.py`** (`extra="ignore"`), so supplying them today is harmless but has no effect until BE-19 is implemented.
+   - **Note (BE-19, implemented 2026-11-29)**: the email variables (`RESEND_API_KEY`, `MAIL_FROM_ADDRESS`, `APP_BASE_URL`, `VERIFICATION_TOKEN_TTL_HOURS`, `PASSWORD_RESET_TOKEN_TTL_MINUTES`, `VERIFICATION_RESEND_LIMIT_PER_HOUR`) are now read by `config.py`; with an empty `RESEND_API_KEY` registration still succeeds but `verification_email_sent` is `false` and verification cannot complete.
 3. Run migrations as a separate, one-off step against the target database before (or while) the new version serves traffic:
    ```bash
    alembic upgrade head

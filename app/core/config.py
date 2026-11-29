@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     auth_requests_per_minute: int = Field(20, ge=1)
     ai_requests_per_minute: int = Field(30, ge=1)
     api_requests_per_minute: int = Field(120, ge=1)
+    resend_api_key: SecretStr = SecretStr("")
+    mail_from_address: str = ""
+    app_base_url: str = ""
+    verification_token_ttl_hours: int = Field(24, ge=1)
+    password_reset_token_ttl_minutes: int = Field(30, ge=1)
+    verification_resend_limit_per_hour: int = Field(3, ge=1)
 
     @property
     def keyring(self) -> dict[str, bytes]:

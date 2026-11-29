@@ -1,5 +1,6 @@
 """Preferences, accessibility and account lifecycle input."""
 
+import re
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -9,6 +10,7 @@ from app.schemas.common import (
     PostgresText,
     Provider,
     RequestModel,
+    normalize_email,
     validate_bcrypt_password,
 )
 
@@ -65,3 +67,33 @@ class AccountDeleteRequest(RequestModel):
     def password_bytes(cls, value: SecretStr | None) -> SecretStr | None:
         """Bound confirmation before bcrypt can truncate or reject oversized input."""
         return validate_bcrypt_password(value) if value is not None else None
+
+
+class UserUpdateRequest(RequestModel):
+    """Partial profile update; email change requires current_password (§3.5)."""
+
+    full_name: PostgresText | None = Field(None, min_length=1, max_length=150)
+    email: PostgresText | None = Field(None, max_length=255)
+    current_password: SecretStr | None = Field(None, min_length=1, max_length=72)
+
+    @field_validator("email")
+    @classmethod
+    def normalized_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = normalize_email(value)
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Invalid email address")
+        return value
+
+    @field_validator("current_password")
+    @classmethod
+    def password_bytes(cls, value: SecretStr | None) -> SecretStr | None:
+        """Bound confirmation before bcrypt can truncate or reject oversized input."""
+        return validate_bcrypt_password(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def reject_nulls(self) -> "UserUpdateRequest":
+        if any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError("Profile fields cannot be null")
+        return self

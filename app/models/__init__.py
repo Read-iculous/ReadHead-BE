@@ -3,6 +3,7 @@
 from app.models.api_key import UserApiKey
 from app.models.auth_session import AuthSession
 from app.models.conversation import Conversation, Message
+from app.models.email_token import EmailVerificationToken, PasswordResetToken
 from app.models.feedback import AiFeedback
 from app.models.highlight import Highlight
 from app.models.quiz import QuizRecord
@@ -16,6 +17,8 @@ __all__ = [
     "AuthSession",
     "Conversation",
     "Message",
+    "EmailVerificationToken",
+    "PasswordResetToken",
     "AiFeedback",
     "Highlight",
     "QuizRecord",
