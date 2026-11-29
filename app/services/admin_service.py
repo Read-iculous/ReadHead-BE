@@ -9,12 +9,43 @@ from app.core import redis
 from app.core.auth import Principal
 from app.core.database import transaction
 from app.core.exceptions import AppException
+from app.core.limiter import enforce_email_budget
 from app.core.privacy.pii_detector import inspect
 from app.models.feedback import AiFeedback
 from app.models.user import User
 from app.schemas.admin import UserStatusUpdateRequest
-from app.services.auth_service import revoke_sessions
+from app.services.auth_service import _create_reset_token, revoke_sessions
 from app.services.common import paginate
+
+
+async def send_reset_link(principal: Principal, uid: UUID, request_id: str | None) -> dict:
+    """Trigger a neutral reset email under the shared per-address budget (§9.5)."""
+    from app.core.config import get_settings
+    from app.services.email_service import dispatch as dispatch_email
+
+    token = None
+    kind = ""
+    async with transaction() as db:
+        user = await db.scalar(select(User).where(User.id == uid))
+        if not user:
+            raise AppException(404, "USER_NOT_FOUND", "User not found")
+        await enforce_email_budget(
+            user.email, get_settings().verification_resend_limit_per_hour
+        )
+        if user.hashed_password:
+            token = await _create_reset_token(db, user.id)
+            kind = "reset"
+        else:
+            # OAuth-only target: informational email, no reset token issued.
+            kind = "oauth_no_password"
+    if token:
+        dispatch_email("reset", user.email, token)
+    else:
+        dispatch_email(kind, user.email)
+    return {
+        "data": None,
+        "message": "If that account exists, a reset link has been sent.",
+    }
 
 
 async def list_users(

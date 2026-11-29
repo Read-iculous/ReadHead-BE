@@ -5,7 +5,7 @@ import threading
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 
 from app.core.ai.factory import DEFAULT_MODELS
 from app.core.auth import Principal
@@ -441,6 +441,11 @@ async def test_delete_password_overflow_is_rejected_without_deleting_account(
     )
     assert created.status_code == 201
     uid = UUID(created.json()["data"]["id"])
+    async with system.db() as db:
+        async with db.begin():
+            await db.execute(
+                update(User).where(User.id == uid).values(is_verified=True)
+            )
     login = await system.http.post(
         "/api/v1/auth/login", json={"email": email, "password": password}
     )

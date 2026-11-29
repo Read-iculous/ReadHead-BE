@@ -48,6 +48,18 @@ async def get_current_user(
         return Principal(user.id, session.id, user.role)
 
 
+async def get_optional_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+) -> Principal | None:
+    """Resolve an optional bearer token; None when absent or invalid."""
+    if credentials is None:
+        return None
+    try:
+        return await get_current_user(credentials)
+    except AppException:
+        return None
+
+
 async def require_admin(current: Principal = Depends(get_current_user)) -> Principal:
     """Restrict administrative resources to active administrators."""
     if current.role != "admin":

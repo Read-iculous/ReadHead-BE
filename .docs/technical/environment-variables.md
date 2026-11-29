@@ -28,7 +28,7 @@ All environment variables are loaded and validated at startup using Pydantic Set
 | `AI_REQUESTS_PER_MINUTE` | No | `30` | Per-identity AI/quiz initial request limit |
 | `API_REQUESTS_PER_MINUTE` | No | `120` | Per-identity general API fixed-window limit |
 
-### Planned — BE-19 (not yet in config.py)
+### BE-19 — Email delivery (implemented in `config.py` 2026-11-29)
 
 | Variable Name | Required | Default Value | Description |
 |---|---|---|---|
@@ -39,7 +39,7 @@ All environment variables are loaded and validated at startup using Pydantic Set
 | `PASSWORD_RESET_TOKEN_TTL_MINUTES` | No | `30` | Lifetime of password reset tokens; expired tokens return `400 RESET_TOKEN_EXPIRED`. Default **30 minutes per ADR-021** (supersedes the original reset TTL in ADR-015) |
 | `VERIFICATION_RESEND_LIMIT_PER_HOUR` | No | `3` | Maximum verification email resends per email address per hour (per-email limit; the shared `AUTH_REQUESTS_PER_MINUTE` auth bucket still applies) |
 
-> **Note**: These variables are planned — BE-19 and are **not yet defined in `app/core/config.py`**. Because `config.py` uses `extra="ignore"` in its `SettingsConfigDict`, they are **silently ignored** if supplied today; they only take effect once BE-19 is implemented.
+> **Note**: These variables are read by `app/core/config.py` since BE-19 (implemented 2026-11-29). With an empty `RESEND_API_KEY`/`MAIL_FROM_ADDRESS`, registration still succeeds (`verification_email_sent: false`) and verification cannot complete until delivery is configured.
 
 ### Planned — BE-24 / BE-25 (not yet in config.py)
 
@@ -60,7 +60,7 @@ All environment variables are loaded and validated at startup using Pydantic Set
 - Follow `.docs/development/commands.md` for writer-first rotation. Every process must load both versions before any writer switches; remove an old live key only after all writers and records have migrated.
 
 ### Resend Email Delivery Notes
-- These variables are planned — BE-19; `config.py` does not read them yet (see the planned table in §1), so supplying them today has no effect.
+- These variables are implemented since BE-19 (2026-11-29); `config.py` reads them (§1 table above).
 - `RESEND_API_KEY` and `MAIL_FROM_ADDRESS` must both be set for verification/reset emails to send. Emails are delivered through Resend's HTTPS API; no SMTP connection is used.
 - **`@resend.dev` sender limitation**: The shared test sender `noreply@resend.dev` can only deliver to the email address of the Resend account that owns the API key — it cannot reach arbitrary users. It is suitable for local development/self-testing only; **production must verify a dedicated sending domain** (SPF, DKIM and DMARC) and switch `MAIL_FROM_ADDRESS` to an address on it.
 - Before sending from production, configure the sending domain in Resend and publish **SPF, DKIM and DMARC** DNS records for it (see the runbook in `.docs/development/commands.md`). Unverified domains cause bounces/spam classification.

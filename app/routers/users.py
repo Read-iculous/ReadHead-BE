@@ -3,8 +3,17 @@
 from fastapi import APIRouter, Depends, Response
 
 from app.core.auth import Principal, get_current_user
-from app.schemas.responses import Envelope, UserResponse, UserSettingResponse
-from app.schemas.user import AccountDeleteRequest, UserSettingUpdateRequest
+from app.schemas.responses import (
+    Envelope,
+    UserResponse,
+    UserSettingResponse,
+    UserWithVerificationResponse,
+)
+from app.schemas.user import (
+    AccountDeleteRequest,
+    UserSettingUpdateRequest,
+    UserUpdateRequest,
+)
 from app.services import user_service
 
 router = APIRouter(prefix="/users", tags=["Users"])
@@ -16,6 +25,18 @@ router = APIRouter(prefix="/users", tags=["Users"])
 async def profile(current: Principal = Depends(get_current_user)) -> dict:
     """Read the authenticated user's public profile."""
     return await user_service.get_profile(current)
+
+
+@router.patch(
+    "/me",
+    response_model=Envelope[UserWithVerificationResponse],
+    response_model_exclude_none=False,
+)
+async def update_profile(
+    data: UserUpdateRequest, current: Principal = Depends(get_current_user)
+) -> dict:
+    """Update the profile; an email change re-verifies the new address (BE-19)."""
+    return await user_service.update_profile(current, data)
 
 
 @router.delete("/me", status_code=204)

@@ -65,6 +65,12 @@ class UserResponse(PublicModel):
     linked_accounts: list[str] = Field(default_factory=list)
 
 
+class UserWithVerificationResponse(UserResponse):
+    """Profile carrying the fire-and-forget verification mail outcome (BE-19)."""
+
+    verification_email_sent: bool | None = None
+
+
 class ApiKeyResponse(PublicModel):
     """Masked vault metadata only."""
 

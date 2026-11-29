@@ -11,6 +11,7 @@ import pytest
 import pytest_asyncio
 from redis.asyncio import Redis
 from sqlalchemy import delete
+from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -18,7 +19,18 @@ from app.core import database, redis
 from app.core.config import get_settings
 from app.main import app
 from app.models.user import User
+from app.services import email_service
 from tests.integration.provider_wire import ProviderWire
+
+
+@pytest.fixture(autouse=True)
+def no_email_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never deliver real mail during tests; dispatch outcomes are asserted directly."""
+
+    async def fail_send(to: str, subject: str, html: str) -> bool:
+        return False
+
+    monkeypatch.setattr(email_service, "send_email", fail_send)
 
 
 @pytest.fixture
@@ -64,6 +76,12 @@ async def system(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespa
                     "/api/v1/auth/register", json={"email": email, "password": password}
                 )
                 assert created.status_code == 201
+            # BE-19 gates login on verification; test accounts verify instantly
+            # out-of-band exactly like a clicked emailed link would.
+            async with sessions.begin() as db:
+                await db.execute(
+                    sa_update(User).where(User.email == email).values(is_verified=True)
+                )
             response = await client.post(
                 "/api/v1/auth/login", json={"email": email, "password": password}
             )

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.models.highlight import Highlight
 from app.models.reading_history import ReadingHistory
@@ -173,6 +173,13 @@ async def test_normalized_email_at_column_boundary_remains_usable(
         json={"email": email, "password": "Valid-test-password-123"},
     )
     assert created.status_code == 201
+    async with system.db() as db:
+        async with db.begin():
+            await db.execute(
+                update(User)
+                .where(User.id == UUID(created.json()["data"]["id"]))
+                .values(is_verified=True)
+            )
     login = await system.http.post(
         "/api/v1/auth/login",
         json={"email": email, "password": "Valid-test-password-123"},
