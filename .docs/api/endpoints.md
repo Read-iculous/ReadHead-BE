@@ -351,7 +351,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-- **Status**: the `ui_language` and `personalization_consent` fields in this response are planned — BE-23 (enum validation for `ui_language` is BE-21); not yet implemented.
+- **Status**: the `personalization_consent` field in this response is planned — **BE-23**; the `ui_language` field (column + enum validation) is planned — **BE-21**; neither is implemented yet.
 
 ### 3.4 PATCH `/api/v1/users/me/settings`
 - **Description**: Update user preferences or accessibility settings. Requires optimistic version lock.
@@ -979,7 +979,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       ],
       "total": 15,
       "page": 1,
-      "page_size": 50,
+      "page_size": 20,
       "total_pages": 1
     }
   }
@@ -1429,7 +1429,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 9.5 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19)
 - **Description**: Lets an administrator trigger the same password-reset email a user would receive from "forgot password", backing the admin portal's reset-password-link button. The link/token mechanics, TTL (30 minutes, ADR-021) and revocation semantics are identical to `POST /auth/forgot-password` (§2.7.3): the user sets the new password themselves via `POST /auth/reset-password`; admins never set or view passwords.
 - **Anti-abuse**: Response is neutral regardless of the target's existence/state (same anti-enumeration rule). Shares the per-email resend cap (3/hour) and logs the admin actor for audit. Rate-limited by the shared auth bucket plus the per-email cap.
-- **OAuth-only accounts (planned — BE-29)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email instead informs the user that the account signs in via a social provider and provides a link that lets them set a password for the first time (dual-auth); no reset token is issued against a nonexistent credential.
+- **OAuth-only accounts (planned — BE-19)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email instead informs the user that the account signs in via a social provider and provides a link that lets them set a password for the first time (dual-auth); no reset token is issued against a nonexistent credential. (Dual-auth semantics align with BE-29's `NO_PASSWORD_SET` guidance; the endpoint itself ships with BE-19.)
 - **Privacy guard**: No per-user usage or reading data is revealed by this endpoint.
 - **Audit (planned — BE-27)**: when implemented, a successful dispatch writes one `admin_audit_logs` row (`actor_user_id`, `target_user_id`, `action = password_reset_link_sent`) alongside the existing log line — see §9.6.
 - **Auth**: Required (Role `admin`)

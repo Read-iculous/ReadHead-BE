@@ -6,7 +6,8 @@ BE-21, BE-22 and BE-23 are newly added tasks documented in full but NOT yet impl
 BE-24, BE-25 and BE-26 are newly added tasks documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-23 are unchanged.
 BE-27 is a newly added task documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-26 are unchanged.
 BE-28, BE-29, BE-30 and BE-31 are newly added tasks documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-27 are unchanged.
-BE-32 is documented in full; its sync-create item was implemented directly on 2026-11-29 (together with the 8s SSE heartbeat) — the remaining logout/settings/quiz mappings are NOT yet implemented (docs complete; code pending) — BE-01→BE-31 are unchanged.
+BE-32 is documented in full; its sync-create item was implemented directly on 2026-11-29 (together with the 8s SSE heartbeat) — the remaining logout/settings/quiz mappings are NOT yet implemented (docs complete; code pending) — BE-01→BE-31 are unchanged. The same 2026-11-29 batch also landed the mid-stream `403 UPSTREAM_KEY_INVALID` mapping, the `429 STREAM_CONCURRENCY_EXCEEDED` `Retry-After: 30` behavior and the `DELETE /api-keys/{provider}` default-provider reset (migration `0004_nullable_default_provider`) — recorded in `implementation-status.md` ("Post-audit code alignment"), outside the roadmap numbering.
+BE-33 is a newly added task documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-32 are unchanged.
 
 This document defines the complete backend implementation roadmap derived from BRS, SRS, SyRS, OpsCon, and `.docs/`. Every task adheres to a standardized format: **Task Name**, **Description**, **Plan & Codebase**, **Acceptance Criteria**, and **Verification / Screenshot**.
 
@@ -78,6 +79,9 @@ Phase 15: Contract Hardening & Operational Hygiene (Platform Ops extension)
 
 Phase 16: Contract Alignment (BE↔FE error-code mapping)
   └── [BE-32] Contract Mapping Alignment (Logout, Settings, Quiz Submit; Sync Create implemented 2026-11-29)
+
+Phase 17: Measurement & Evaluation Enablement (NFRs / VT-13, VT-18)
+  └── [BE-33] Performance Test Harness & AI Quality Evaluation Enablement
 ```
 
 ---
@@ -484,23 +488,23 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 - **Description**: Make email verification mandatory for password accounts. Registration dispatches a Resend verification email fire-and-forget; unverified login is blocked (`403 EMAIL_NOT_VERIFIED`); a full forgot/reset flow revokes all sessions on success; email changes re-verify ownership; admins can trigger reset links. Full attack-scenario hardening (anti-enumeration, email-bombing and token-abuse controls) per `.docs/api/endpoints.md` §10.
 - **Plan & Codebase**:
   - `app/models/token.py` (or `app/models/email_token.py`): `EmailVerificationToken` and `PasswordResetToken` models — `user_id` FK cascade, unique `token_hash` (SHA-256 hex of a 256-bit URL-safe token), `expires_at`, nullable `used_at`, `created_at`; indexes on `(user_id)` and `(token_hash)`.
-  - `alembic/versions/`: new revision `0004_add_email_verification_and_password_reset_tokens` (see `.docs/database/migrations.md`); ORM models updated before autogenerate.
+  - `alembic/versions/`: new revision `0005_add_email_verification_and_password_reset_tokens` (see `.docs/database/migrations.md`); ORM models updated before autogenerate.
   - `app/services/email_service.py`: Resend delivery via direct `httpx` `POST https://api.resend.com/emails` (no SDK; see `.docs/technical/dependencies.md`), 3 retries with exponential backoff on 429/5xx/timeout, no retry on other 4xx, sanitized logging (`FR-OPS-03`: never log tokens/links/mail payloads), `verification_email_sent` outcome.
   - `app/services/auth_service.py`: registration hook (create token row + dispatch after user commit), login `is_verified` gate returning `403 EMAIL_NOT_VERIFIED` with `can_resend: true`, token consumption with `secrets.compare_digest` and atomic `used_at` write, reset flow revoking all `auth_sessions` with reason `security` (mechanism of auth-flow §2.5), change-email password re-check/uniqueness/re-verification.
   - `app/routers/auth.py`: `POST /auth/verify-email/resend` (auth optional, per-email 3/hour cap + shared auth bucket, uniform neutral 200), `POST /auth/verify-email` (`400 VERIFICATION_TOKEN_EXPIRED` / `400 VERIFICATION_TOKEN_INVALID`, idempotent already-verified 200), `POST /auth/forgot-password` (always neutral 200, stable timing), `POST /auth/reset-password` (`400 RESET_TOKEN_EXPIRED` / `400 RESET_TOKEN_INVALID`, success revokes all sessions).
   - `app/routers/users.py`: `PATCH /users/me` (`full_name`; email change requires `current_password`, unique new email, `is_verified = FALSE`, verification mail to the new address, old email effective until verified).
-  - `app/routers/admin.py`: `POST /admin/users/{id}/send-reset-link` (admin-only, same per-email cap, audit-logged).
+  - `app/routers/admin.py`: `POST /admin/users/{id}/send-reset-link` (admin-only, same per-email cap, audit-logged). For an OAuth-only target account (no password set, §9.5) the response is still the neutral `200` and the email instead informs the user that the account signs in via a social provider with a link to set a password for the first time (dual-auth) — no reset token is issued.
   - `app/core/config.py`: `RESEND_API_KEY`, `MAIL_FROM_ADDRESS`, `APP_BASE_URL`, `VERIFICATION_TOKEN_TTL_HOURS`, `PASSWORD_RESET_TOKEN_TTL_MINUTES`, `VERIFICATION_RESEND_LIMIT_PER_HOUR`.
 - **Acceptance Criteria**:
   - Register returns `201` immediately with `verification_email_sent` reflecting dispatch outcome; mail failure (including total Resend outage after 3 retries) NEVER fails registration; token row stores only the SHA-256 hash (database inspection confirms no plaintext).
   - Login with `is_verified = FALSE` returns `403 EMAIL_NOT_VERIFIED` (`can_resend: true`) and creates no `auth_sessions` row; after consuming a valid token, login succeeds; OAuth flows are unchanged.
   - `verify-email`: expired token → `400 VERIFICATION_TOKEN_EXPIRED`; unknown or reused token → `400 VERIFICATION_TOKEN_INVALID`; replayed link on a verified account → neutral 200 (idempotent).
   - `forgot-password` returns the identical neutral 200 for registered and unregistered addresses with stable response timing (measured in tests); `reset-password` applies the 8–72 byte password rule and, on success, marks the token used and revokes every user session with reason `security` — old access/refresh tokens fail authoritative checks on all devices and in-flight streams terminate.
-  - Resend limits: the 4th verification email within one hour for the same address returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`; unknown addresses consume the same per-email budget.
+  - Resend limits: the 4th verification email within one hour for the same address returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`; unknown addresses consume the same per-email budget; the per-email budget is **shared** between `verify-email/resend` and `forgot-password` (§2.7.3) — 4 combined emails to one address within an hour return `429`.
   - Anti-enumeration tests: register/forgot/resend responses for existing vs non-existing emails are byte-identical; timing difference for `forgot-password` stays below the test threshold; no endpoint echoes token or verification state for foreign addresses.
-  - `PATCH /users/me` email change requires the correct `current_password` (`401 INVALID_CREDENTIALS` otherwise), rejects duplicates (`409 EMAIL_ALREADY_EXISTS`), sets `is_verified = FALSE`, mails the NEW address, and the old email remains the login identity until verification completes.
-  - Admin send-reset-link rejects non-admins with `403 FORBIDDEN_RESOURCE` and is rate-limited per target email.
-  - Migration `0004` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`; token tests cover expiry, single-use reuse, brute-forced resend and enumeration-timing scenarios.
+  - `PATCH /users/me` email change requires the correct `current_password` (`401 INVALID_CREDENTIALS` otherwise), rejects duplicates (`409 EMAIL_ALREADY_EXISTS`), sets `is_verified = FALSE`, mails the NEW address, and the old email remains the login identity until verification completes. For an OAuth-only account (no password hash) the `current_password` check is skipped entirely (§3.5).
+  - Admin send-reset-link rejects non-admins with `403 FORBIDDEN_RESOURCE` and is rate-limited per target email. A malformed/nonexistent target ID parameter returns `404 USER_NOT_FOUND`; a registered-but-state-unknown account still receives the neutral `200`. An OAuth-only target (no password set) receives the social-login informational email with a first-time password-set link — no reset token is issued — with the same neutral `200` and per-email cap (§9.5).
+  - Migration `0005` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`; token tests cover expiry, single-use reuse, brute-forced resend and enumeration-timing scenarios.
 - **Verification / Screenshot**:
   - Test: new `tests/integration/test_email_verification_reset.py` (token expiry, reuse, resend brute force, enumeration timing) plus existing auth regression files.
   - Screenshot: Resend dashboard/test inbox showing the verification email; Swagger UI showing `403 EMAIL_NOT_VERIFIED` before and `200 OK` token pair after verification.
@@ -512,7 +516,7 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 - **Description**: Record per-user daily AI usage aggregates from provider terminal frames into `usage_daily` (upsert-increment), expose them via `GET /users/me/usage`, and add `input_tokens`/`output_tokens` to the SSE done event. Privacy Mode keeps recording aggregate usage with zero content linkage; admin per-user usage is out of scope (privacy guard).
 - **Plan & Codebase**:
   - `app/models/usage.py`: `UsageDaily` model — `user_id` FK cascade, `date` (DATE, UTC), `provider`, `model`, `request_count`, `input_tokens`/`output_tokens` (BIGINT), unique constraint `[user_id, date, provider, model]`.
-  - `alembic/versions/`: new revision `0005_add_usage_daily` (see `.docs/database/migrations.md`).
+  - `alembic/versions/`: new revision `0006_add_usage_daily` (see `.docs/database/migrations.md`).
   - `app/core/ai/openai_adapter.py`: request `stream_options: {"include_usage": true}` and parse the final usage chunk. `app/core/ai/claude_adapter.py`: read usage from the `message_delta` terminal frame. `app/core/ai/gemini_adapter.py`: read `usageMetadata` (`promptTokenCount`/`candidatesTokenCount`/`totalTokenCount`) from the final chunk. All three: missing metadata → `None`, never fabricated.
   - `app/services/ai_service.py`: after the upstream ends (and after the final revocation check, before/with persistence), perform the upsert-increment (`INSERT ... ON CONFLICT [user_id, date, provider, model] DO UPDATE SET request_count = usage_daily.request_count + 1, input_tokens = usage_daily.input_tokens + COALESCE(EXCLUDED.input_tokens, 0), ...`); counts stay aggregate-only — no message IDs, prompts or response text. Privacy Mode: the usage write STILL happens (no content linkage), unlike conversation/message writes.
   - `app/routers/ai.py`: extend the `event: done` payload with `input_tokens` and `output_tokens` (null when metadata is missing; existing nullable `total_tokens` behavior unchanged).
@@ -522,10 +526,10 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
   - Usage metadata parsing: OpenAI (with `stream_options.include_usage`), Anthropic (`message_delta`) and Gemini (`usageMetadata`) populate `input_tokens`/`output_tokens` in the done event and the aggregate; absent metadata leaves the done-event fields `null` (preserving the current null `total_tokens` contract) and stores zeros without error.
   - `usage_daily` is never written for content it cannot attribute to a completed generation: streams cancelled mid-flight before the terminal frame add no row (under-counting is accepted and documented).
   - Privacy Mode: generating a private request still increments usage while writing zero conversation/message rows; the aggregate contains no message IDs, URLs, prompts or response content (schema review + test asserts column set).
-  - `GET /users/me/usage` returns only the authenticated user's aggregates grouped per day/provider/model for `day` and `month` periods; out-of-range `from`/`to` return `422 VALIDATION_ERROR`; other users' rows are never reachable (owner isolation test).
+  - `GET /users/me/usage` returns only the authenticated user's aggregates grouped per day/provider/model for `day` and `month` periods; with no `from`/`to` the window defaults to the current day (`period=day`) or the current month (`period=month`); the maximum range is 366 days — over-range or malformed dates return `422 VALIDATION_ERROR`; other users' rows are never reachable (owner isolation test).
   - No `/sync` change: `usage_daily` and `user_api_keys` remain outside pull/push (§8 contract unchanged).
   - No admin endpoint exposes per-user usage (privacy guard); admin telemetry remains aggregate and content-free.
-  - Migration `0005` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`.
+  - Migration `0006` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`.
 - **Verification / Screenshot**:
   - Test: new `tests/unit/test_usage_parsing.py` (three providers' terminal frames, missing metadata) and `tests/integration/test_usage_tracking.py` (upsert increments, privacy mode, owner isolation, cancelled streams); SSE done-event assertion added to the streaming regression files.
   - Screenshot: `usage_daily` rows after a mixed multi-provider session alongside `GET /users/me/usage` JSON; SSE `event: done` showing `input_tokens`/`output_tokens`.
@@ -538,7 +542,7 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 - **Feature Reference**: Feature B (`FR-CFG-01~07`), Feature E (BR-05), BG-02; `.docs/api/endpoints.md` §3.3–3.4, §5.2, §8; `.docs/api/error-codes.md` (`400 UNSUPPORTED_LANGUAGE`)
 - **Description**: Introduce `ui_language` (extension UI language, `vi`/`en` only, separate from translation) alongside `target_language`, enforce the supported-translation-language enum (`vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es`) on both settings and per-request overrides with `400 UNSUPPORTED_LANGUAGE`, document the settings-omission fallback, and pin the translate-task prompt behavior to "translate AND explain terminology in context" (BR-05).
 - **Plan & Codebase**:
-  - `app/models/user_setting.py` + migration `0006_language_consent_and_quiz_history` (shared with BE-22/BE-23): add `ui_language VARCHAR(10) NOT NULL DEFAULT 'vi'`.
+  - `app/models/user_setting.py` + migration `0007_language_consent_and_quiz_history` (shared with BE-22/BE-23): add `ui_language VARCHAR(10) NOT NULL DEFAULT 'vi'`.
   - `app/schemas/user.py`: add `ui_language` to `UserSettingResponse`/`UserSettingUpdateRequest`; `target_language` restricted to the 8-language set.
   - `app/services/user_service.py`: PATCH/sync normalization rejects `ui_language ∉ {vi, en}` and `target_language` outside the supported set with `400 UNSUPPORTED_LANGUAGE` (`field`-attributed), reusing the enum-validation mapping pattern of `UNSUPPORTED_PROVIDER` (ISSUE-032); sync push validates mutable settings fields with the same rule (`INVALID_SYNC_MUTATION` for invalid sync payload values remains per §8.2).
   - `app/schemas/ai.py` + `app/services/ai_service.py`: optional per-request `target_language` validated against the same set (`400 UNSUPPORTED_LANGUAGE` before any LLM dispatch); omitted value falls back to the stored settings value; settings value is never mutated by an override; no `source_language` parameter exists — source language is auto-detected.
@@ -557,20 +561,20 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 
 ### [BE-22] Quiz History API
 - **Feature Reference**: Feature F (`FR-CMP-01~05`), BG-03; `.docs/api/endpoints.md` §6.2–6.5, §8; `.docs/database/schema.md` §2.10
-- **Description**: Expose persistent quiz history via `GET /quiz` (paginated list with date/domain/status filters), `GET /quiz/stats` (daily aggregates for the dashboard chart) and `GET /quiz/{quiz_id}` (detail with review answers); extend `quiz_records` with `submitted_at`/`page_title`, add history indexes and migration `0006`; keep Privacy-Mode quizzes excluded, tombstoned/expired quizzes at `404 QUIZ_NOT_FOUND`, and submitted quizzes non-retryable.
+- **Description**: Expose persistent quiz history via `GET /quiz` (paginated list with date/domain/status filters), `GET /quiz/stats` (daily aggregates for the dashboard chart) and `GET /quiz/{quiz_id}` (detail with review answers); extend `quiz_records` with `submitted_at`/`page_title`, add history indexes and migration `0007`; keep Privacy-Mode quizzes excluded, tombstoned/expired quizzes at `404 QUIZ_NOT_FOUND`, and submitted quizzes non-retryable.
 - **Plan & Codebase**:
-  - `app/models/quiz.py` + migration `0006_language_consent_and_quiz_history`: add `submitted_at TIMESTAMPTZ NULL`, `page_title VARCHAR(500) NULL`; indexes `idx_quiz_records_user_created (user_id, created_at DESC)` and `idx_quiz_records_user_score (user_id, score)`. `total_questions` stays derived from `questions_payload` JSONB — no new column.
+  - `app/models/quiz.py` + migration `0007_language_consent_and_quiz_history`: add `submitted_at TIMESTAMPTZ NULL`, `page_title VARCHAR(500) NULL`; indexes `idx_quiz_records_user_score (user_id, score)` (the `idx_quiz_records_user_created (user_id, created_at)` index already exists from `0001_initial_schema`). `total_questions` stays derived from `questions_payload` JSONB — no new column.
   - `app/services/quiz_service.py`: stamp `submitted_at` on successful grading; stamp `page_title` at generation; derive `total_questions` from the payload; history/stats queries filter by `created_at` UTC date range (max 366 days → `422 VALIDATION_ERROR`), optional normalized `domain`, and `status=submitted|unsubmitted|all` (default `all`).
   - `app/routers/quiz.py`: mount `GET /quiz`, `GET /quiz/stats`, `GET /quiz/{quiz_id}` under the general rate bucket (`API_REQUESTS_PER_MINUTE`, 120/min) — NOT `AI_REQUESTS_PER_MINUTE`.
   - Privacy-Mode ephemeral quizzes (Redis-only, 30-minute TTL) never appear in lists/stats; expired/tombstoned/foreign IDs return `404 QUIZ_NOT_FOUND` on detail lookup; unsubmitted quizzes return `is_submitted: false` with answers/explanations still hidden; submitted quizzes keep the `400 QUIZ_ALREADY_SUBMITTED` guard with no retry path.
 - **Acceptance Criteria**:
-  - `GET /quiz` returns the documented pagination envelope with items `{id, page_url, page_title, total_questions, score, is_submitted, created_at, submitted_at}`; a user with no history gets `200` with empty `items`/`total: 0`, never an error.
+  - `GET /quiz` returns the documented pagination envelope with items `{id, page_url, page_title, total_questions, score, is_submitted, created_at, submitted_at}`; default `page_size` is **50**; a page beyond the last returns `200` with an empty `items` array; a user with no history gets `200` with empty `items`/`total: 0`, never an error.
   - Date filtering honors UTC day boundaries (inclusive `from`, inclusive `to`); a range over 366 days returns `422 VALIDATION_ERROR`; `status=unsubmitted` returns only `is_submitted: false` rows with `score: null`/`submitted_at: null`.
-  - `GET /quiz/stats` returns `{days: [{date, attempts, avg_score}], overall: {total_submitted, avg_score}}` counting only submitted quizzes; `GET /quiz/{quiz_id}` returns full questions with `selected_option`/`correct_option`/`explanation` only when submitted, and hides them while unsubmitted.
+  - `GET /quiz/stats` returns `{days: [{date, attempts, avg_score}], overall: {total_submitted, avg_score}}` counting only submitted quizzes; `avg_score` is rounded to **3 decimal places** and days with zero attempts may be present or omitted; `GET /quiz/{quiz_id}` returns a top-level `total` (question count) with full questions carrying `selected_option`/`correct_option`/`explanation` only when submitted, and hides them while unsubmitted.
   - Privacy-Mode generated quizzes never appear in list/stats/detail; after Redis expiry the detail lookup returns `404 QUIZ_NOT_FOUND`.
   - Submitting an already-submitted quiz still returns `400 QUIZ_ALREADY_SUBMITTED`; there is no retry/reset.
   - Quiz endpoints are throttled by the general bucket, not the AI/quiz generation bucket.
-  - Migration `0006` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`.
+  - Migration `0007` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`.
 - **Verification / Screenshot**:
   - Test: new `tests/integration/test_quiz_history.py` (empty history, unsubmitted flag, UTC date boundary, 366-day limit, Redis expiry → 404, privacy exclusion, owner isolation, general-bucket limit) plus existing quiz regressions.
   - Screenshot: Swagger UI showing `GET /quiz` paginated history and `GET /quiz/stats` aggregate JSON; database view of `quiz_records` showing `submitted_at`/`page_title` columns.
@@ -582,7 +586,7 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 - **Description**: Close ISSUE-043 with a Redis TTL dedup cache in front of the proactive LLM call (keyed `(user_id, paragraph_hash)`, TTL 300s; hit → `{has_suggestion: false}` without calling the LLM), and implement `personalization_consent` (ADR-017) as an independent opt-in column in `user_settings` enforced under the user row lock before any personalization use.
 - **Plan & Codebase**:
   - `app/services/ai_service.py` (`evaluate_proactive_suggestion` path): before any provider dispatch, compute a SHA-256 hash of the normalized paragraph text and check Redis key `proactive_dedup:{user_id}:{paragraph_hash}`. On hit, return `{"has_suggestion": false}` immediately. On a completed suggestion, `SET` the key with TTL 300 seconds (5 minutes); upstream errors write nothing. Cache is Redis-only — no DB persistence, no schema change for the cache itself, skipped silently in Redis degraded mode.
-  - `app/models/user_setting.py` + migration `0006_language_consent_and_quiz_history` (shared with BE-21/BE-22): add `personalization_consent BOOLEAN NOT NULL DEFAULT FALSE`.
+  - `app/models/user_setting.py` + migration `0007_language_consent_and_quiz_history` (shared with BE-21/BE-22): add `personalization_consent BOOLEAN NOT NULL DEFAULT FALSE`.
   - `app/schemas/user.py` + `app/services/user_service.py`: expose `personalization_consent` in settings GET/PATCH and the sync entity; boolean validation; revocation sets the flag to FALSE without deleting any stored data; update paths go through the ADR-013 user-row lock so the new value is immediately effective for concurrent content writes (ISSUE-015 re-read pattern).
   - Personalization enforcement rule (ADR-017): any current or future code path that reads `reading_history` or AI interactions to personalize behavior (adapt explanation level/detail, improve proactive suggestions) MUST re-read `personalization_consent` under the user row lock and skip personalization when FALSE; admins see no personalization data.
 - **Acceptance Criteria**:
@@ -606,12 +610,12 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 - **Plan & Codebase**:
   - `app/services/reading_service.py` + `app/routers/reading.py`: `GET /reading/history/stats` — bounded UTC date-range aggregate of `reading_history` (`articles_count`, `total_reading_time_seconds`, host-normalized `top_domains` capped at 5, bounded `recent` list). No dedicated stats table; general API bucket.
   - `app/services/insight_service.py` (new) + `app/routers/users.py`: `GET /users/me/reading-insights` — per-`(user, domain)` aggregates: quiz decay (avg of latest 5 quizzes vs previous 5; avg < 0.6 AND declining → `difficulty_signal` medium/high), `assist_request_rate` (user-turns per domain normalized by visits; `messages` has no `task` column, so user-turns are the proxy per ADR-018), `has_sufficient_data` (false when < 2 submitted quizzes AND < 3 user turns). Dwell alone never raises the signal.
-  - `app/core/config.py`: all thresholds as configurable constants/env (`INSIGHT_QUIZ_WINDOW`, `INSIGHT_DECAY_FLOOR`, `INSIGHT_MIN_QUIZZES`, `INSIGHT_MIN_TURNS`, `INSIGHT_DAILY_CAP_PER_DOMAIN`, …) — no hard-coded rule values.
+  - `app/core/config.py`: all thresholds as configurable constants/env (`INSIGHT_QUIZ_WINDOW`, `INSIGHT_DIFFICULTY_THRESHOLD`, `INSIGHT_MIN_QUIZZES`, `INSIGHT_MIN_TURNS`, `INSIGHT_DAILY_CAP_PER_DOMAIN`, …) — no hard-coded rule values.
   - `app/services/ai_service.py` (proactive path): after the plain hint, aggregate the current domain on-the-fly; attach `insight: {domain_difficulty, suggested_action}` ONLY when `personalization_consent == true` re-read under the user row lock (ADR-017), the daily cap (Redis counter `insight_cap:{user_id}:{domain}`, TTL 24h) is not exhausted, and no 24h dismissal cache (`insight_dismissed:{user_id}:{domain}`) exists. Cap reached or dismissed → omit `insight`; the ordinary hint still functions under the existing 5-minute dedup cache. Redis degraded mode skips cap/dismissal checks.
   - No migration: no new table is introduced (insights are on-the-fly; ADR-018).
 - **Acceptance Criteria**:
   - `GET /reading/history/stats` returns the documented shape; UTC date boundaries are inclusive; a range over 366 days returns `422 VALIDATION_ERROR`; after `DELETE /reading/history` the aggregate resets to zero on the next call.
-  - `GET /users/me/reading-insights` with **insufficient data** (e.g. 1 submitted quiz, 1 user turn) returns the domain with `has_sufficient_data: false` and its `sample_size` — never an error and never a fabricated difficulty signal.
+  - `GET /users/me/reading-insights` with **insufficient data** (e.g. 1 submitted quiz, 1 user turn) returns the domain with `has_sufficient_data: false` and its `sample_size` — never an error and never a fabricated difficulty signal. Missing/invalid `from`/`to` or a range over 366 days returns `422 VALIDATION_ERROR` (same rule as `GET /reading/history/stats`).
   - **Consent gate**: with `personalization_consent = false` the insights endpoint still returns data (viewing needs no consent), while `POST /ai/proactive-suggest` never includes the `insight` field; with consent `true` (re-read under the user lock, verified against a concurrent consent flip) the field may appear.
   - **False-positive guard**: a domain with high dwell time but no low/declining quiz scores and no elevated assist rate yields `difficulty_signal: "none"`/`"low"` — dwell alone never triggers `medium`/`high`.
   - **Daily cap**: the 3rd insight-enriched proactive response for the same domain within 24h omits `insight` while the plain hint still returns; the cap counter is keyed per `(user, domain)` with TTL 24h.
@@ -648,8 +652,8 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 ---
 
 ### [BE-26] Conversation Bulk Delete, Title Patch, Highlight Patch & Bookmark Cleanup
-- **Feature Reference**: Feature I (`FR-HIS-04~06`), Feature J (`FR-SYN-01~08`); `.docs/api/endpoints.md` §7.1, §7.3, §7.3a, §7.3b, §7.7, §7.9a, §8.2; migration `0007`
-- **Description**: Add bulk conversation delete (`DELETE /conversations`, tombstone all with streaming-skip semantics), conversation rename (`PATCH /conversations/{id}`), highlight editing (`PATCH /reading/highlights/{id}`), the 200-highlights-per-page limit, delete-while-streaming `409 CONVERSATION_BUSY`, and migration `0007_drop_reading_history_bookmark`.
+- **Feature Reference**: Feature I (`FR-HIS-04~06`), Feature J (`FR-SYN-01~08`); `.docs/api/endpoints.md` §7.1, §7.3, §7.3a, §7.3b, §7.7, §7.9a, §8.2; migration `0008`
+- **Description**: Add bulk conversation delete (`DELETE /conversations`, tombstone all with streaming-skip semantics), conversation rename (`PATCH /conversations/{id}`), highlight editing (`PATCH /reading/highlights/{id}`), the 200-highlights-per-page limit, delete-while-streaming `409 CONVERSATION_BUSY`, and migration `0008_drop_reading_history_bookmark`.
 - **Plan & Codebase**:
   - `app/services/conversation_service.py` + `app/routers/conversations.py`:
     - `DELETE /api/v1/conversations` — under the ADR-013 user lock, tombstone all non-deleted conversations (`is_deleted = TRUE`, `version + 1`, ADR-013 `updated_at`); conversations holding an active stream lease are **skipped**; response `{deleted_count, skipped_streaming}`; tombstones flow through `sync/pull` as per-item deletes. Does NOT touch `reading_history` or `DELETE /reading/history` semantics (anonymization contract unchanged).
@@ -658,32 +662,32 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
   - `app/services/reading_service.py` + `app/routers/reading.py`:
     - `PATCH /api/v1/reading/highlights/{id}` — update `user_note`/`color` only, `version + 1`, ADR-013 `updated_at`, sync `update` event; `404 HIGHLIGHT_NOT_FOUND` (unknown/unowned/tombstoned); `422 VALIDATION_ERROR` for invalid color/oversized note/empty payload.
     - `POST /reading/highlights` — enforce max **200 non-deleted highlights per `page_url`**; exceeding returns `422 VALIDATION_ERROR` with `field="page_url"` and the current count in the detail. Duplicate highlight text is allowed (no dedup).
-  - `app/models/reading_history.py` + `alembic/versions/`: revision `0007_drop_reading_history_bookmark` dropping the unused `is_bookmarked` column (downgrade re-adds it); remove the attribute from schemas/responses.
+  - `app/models/reading_history.py` + `alembic/versions/`: revision `0008_drop_reading_history_bookmark` dropping the unused `is_bookmarked` column (downgrade re-adds it); remove the attribute from schemas/responses.
   - `app/services/sync_service.py`: document/verify push edge cases — stale `update` against a tombstoned row → `409 SYNC_CONFLICT` with `server_record.is_deleted = true`; duplicate `create` for an existing `entity_id` → `409 SYNC_CONFLICT` (no upsert); any 409 rolls back the entire batch (all-or-nothing, ISSUE-036).
 - **Acceptance Criteria**:
   - Bulk delete tombstones every non-streaming conversation and returns `{deleted_count, skipped_streaming}`; a subsequent `sync/pull` delivers one delete tombstone per deleted conversation; re-running bulk delete is idempotent (`deleted_count: 0`).
   - A conversation streaming during bulk delete is skipped (`skipped_streaming: 1`) and its data remains intact; single `DELETE /conversations/{id}` against a streaming conversation returns `409 CONVERSATION_BUSY` with no tombstone written.
-  - `PATCH /conversations/{id}` persists the title, bumps `version`, and other devices receive the `update` event via pull; renaming a tombstoned conversation returns `404 CONVERSATION_NOT_FOUND`.
-  - `GET /conversations` excludes tombstones and matches the documented `ConversationSummary` shape (`version`/`is_deleted` absent from the list item).
+  - `PATCH /conversations/{id}` persists the title, bumps `version`, and other devices receive the `update` event via pull; renaming a tombstoned conversation returns `404 CONVERSATION_NOT_FOUND`; a missing/empty title or one over 255 characters returns `422 VALIDATION_ERROR`.
+  - `GET /conversations` excludes tombstones and matches the documented `ConversationSummary` shape (`version`/`is_deleted` **present** on the list item; `is_deleted` is always `false` there because tombstones are filtered out — `app/services/common.py` `CONVERSATION_FIELDS`).
   - `PATCH /reading/highlights/{id}` edits only `user_note`/`color`, bumps version, emits a sync `update`; invalid color/empty payload returns `422 VALIDATION_ERROR`; foreign/tombstoned IDs return `404 HIGHLIGHT_NOT_FOUND`.
   - The 201st highlight on one page returns `422 VALIDATION_ERROR` (`field="page_url"`); duplicates on the same page remain allowed.
-  - Migration `0007` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`; `reading_history.is_bookmarked` is absent after upgrade and restored after downgrade.
+  - Migration `0008` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`; `reading_history.is_bookmarked` is absent after upgrade and restored after downgrade.
   - Sync push: stale update vs tombstone → `409 SYNC_CONFLICT` including `server_record.is_deleted = true`; duplicate create → `409 SYNC_CONFLICT`; a batch containing one 409 applies zero mutations (all-or-nothing).
   - `DELETE /reading/history` behavior is byte-identical to the existing contract (anonymization + conversation URL clearing unchanged by bulk delete work).
 - **Verification / Screenshot**:
   - Test: new `tests/integration/test_conversation_bulk_delete.py` (bulk + streaming skip + tombstone pull, rename tombstone 404, delete-while-stream 409) and `tests/integration/test_highlight_edit_limits.py` (patch sync event, 200/page limit, duplicate allowance, migration roundtrip); push edge cases added to existing sync regression files.
-  - Screenshot: Swagger UI showing bulk delete response `{deleted_count, skipped_streaming}` and the `422 VALIDATION_ERROR` for the 201st highlight; `\d reading_history` before/after migration `0007`.
+  - Screenshot: Swagger UI showing bulk delete response `{deleted_count, skipped_streaming}` and the `422 VALIDATION_ERROR` for the 201st highlight; `\d reading_history` before/after migration `0008`.
 
 ---
 
 ## Phase 14: Admin Audit Trail & Portal Hardening (Platform Ops extension)
 
 ### [BE-27] Admin Audit Logs, Last-Admin Lockout, User Search & Telemetry Error Breakdown
-- **Feature Reference**: Web Management Portal, Feature L (`FR-OPS-01~05`); ADR-019, ADR-020; `.docs/api/endpoints.md` §9.1–§9.3, §9.5, §9.6; `.docs/database/schema.md` §2.16; migration `0008`; `.docs/api/error-codes.md` (`400 LAST_ADMIN_LOCKOUT`)
-- **Description**: Add an append-only admin audit trail (`admin_audit_logs`, migration `0008`) written by every status change, admin reset-link dispatch and CLI role promotion, exposed read-only via `GET /admin/audit-logs`; block suspending/banning the last active administrator (`400 LAST_ADMIN_LOCKOUT`); add a wildcard-safe `search` parameter to `GET /admin/users`; and extend the middleware telemetry minute bucket with `errors_429`/`errors_401`/`errors_504` counters surfaced as `error_breakdown` in §9.1 (overall `error_rate` unchanged). The 90-day retention cleanup job is **planned, not part of this task**; no frontend audit UI in the MVP (query via the endpoint or `psql`).
+- **Feature Reference**: Web Management Portal, Feature L (`FR-OPS-01~05`); ADR-019, ADR-020; `.docs/api/endpoints.md` §9.1–§9.3, §9.5, §9.6; `.docs/database/schema.md` §2.16; migration `0009`; `.docs/api/error-codes.md` (`400 LAST_ADMIN_LOCKOUT`)
+- **Description**: Add an append-only admin audit trail (`admin_audit_logs`, migration `0009`) written by every status change, admin reset-link dispatch and CLI role promotion, exposed read-only via `GET /admin/audit-logs`; block suspending/banning the last active administrator (`400 LAST_ADMIN_LOCKOUT`); add a wildcard-safe `search` parameter to `GET /admin/users`; and extend the middleware telemetry minute bucket with `errors_429`/`errors_401`/`errors_504` counters surfaced as `error_breakdown` in §9.1 (overall `error_rate` unchanged). The 90-day retention cleanup job is **planned, not part of this task**; no frontend audit UI in the MVP (query via the endpoint or `psql`).
 - **Plan & Codebase**:
   - `app/models/admin_audit.py`: `AdminAuditLog` model — `actor_user_id` FK -> `users.id` (ON DELETE CASCADE), nullable `target_user_id` FK -> `users.id` (ON DELETE SET NULL), `action VARCHAR(50)` (`user_status_changed`, `password_reset_link_sent`, `role_promoted_cli`, ...), `details JSONB DEFAULT '{}'`, nullable `request_id VARCHAR(64)`, `created_at`; indexes `(actor_user_id, created_at DESC)` and `(target_user_id)`.
-  - `alembic/versions/`: new revision `0008_admin_audit_and_user_search` (see `.docs/database/migrations.md`); ORM model updated before autogenerate; fully additive.
+  - `alembic/versions/`: new revision `0009_admin_audit_and_user_search` (see `.docs/database/migrations.md`); ORM model updated before autogenerate; fully additive.
   - `app/services/admin_service.py`: write one audit row inside the same transaction as each accepted `set_status` (`actor_user_id` = calling admin, `target_user_id`, `action = "user_status_changed"`, `details = {"old_status", "new_status"}`, `request_id` from the correlation context); implement the last-admin guard below.
   - `app/routers/admin.py`:
     - `PATCH /admin/users/{id}/status`: before applying suspend/ban, count active administrators excluding the target; if zero → `400 LAST_ADMIN_LOCKOUT` (error code registered in error-codes §2.2). Moderating other administrators proceeds normally and is audited.
@@ -698,14 +702,14 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
   - Suspending or banning the **last active administrator** returns `400 LAST_ADMIN_LOCKOUT` with no status change and no audit row; the same admin can still suspend/ban a *different* admin (change applied, audit row written). A second active admin can always be moderated.
   - A user actively streaming is banned: the existing test scenario (ban stops the in-flight stream, no done event) continues to pass unchanged.
   - `search` matches case-insensitive substrings of `email` and `full_name`; inputs containing `%`, `_` and `\` are matched literally (a test searches for the literal string `100%` and asserts no wildcard expansion); results compose with `status` and the pagination totals reflect the combined filter.
-  - `GET /admin/audit-logs` returns rows for the admin actor only to admins (non-admin → `403 FORBIDDEN_RESOURCE`); `action` and `target_user_id` filters work; results are ordered by `created_at DESC` with stable pagination.
+  - `GET /admin/audit-logs` returns rows for the admin actor only to admins (non-admin → `403 FORBIDDEN_RESOURCE`); `action` and `target_user_id` filters work; a malformed `target_user_id` format returns `422 VALIDATION_ERROR`; results are ordered by `created_at DESC` with stable pagination.
   - CLI role promotion via `python -m app.cli.create_admin` still refuses to elevate an existing account (ADR-019) and writes one `role_promoted_cli` audit row with `request_id = NULL` for the new admin.
   - Telemetry response includes `error_breakdown` with `rate_limit`, `unauthorized` and `upstream_timeout` rates derived from the middleware minute-bucket counters, while the total `error_rate` equals the pre-existing value for identical traffic; `timeframe` semantics are unchanged.
   - Retention: docs state the 90-day policy (schema §2.16, ADR-020); acceptance asserts only that no cleanup job ships in this task and expired rows are left in place until the planned job lands.
-  - Migration `0008` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`; `admin_audit_logs` is absent after downgrade.
+  - Migration `0009` passes `alembic upgrade head` / `downgrade -1` / `upgrade head`; `admin_audit_logs` is absent after downgrade.
 - **Verification / Screenshot**:
   - Test: new `tests/integration/test_admin_audit_trail.py` (audit rows per status change, last-admin lockout, admin-on-admin moderation, audit-log filters/pagination, CLI promotion audit row, search LIKE-escape, telemetry `error_breakdown`) and the ban-while-streaming regression re-run in `tests/integration/test_ai_quiz_oauth_admin.py`.
-  - Screenshot: Swagger UI showing `GET /admin/audit-logs` items with `old_status`/`new_status` details, the `400 LAST_ADMIN_LOCKOUT` body, and §9.1 telemetry JSON including `error_breakdown`; `\d admin_audit_logs` before/after migration `0008`.
+  - Screenshot: Swagger UI showing `GET /admin/audit-logs` items with `old_status`/`new_status` details, the `400 LAST_ADMIN_LOCKOUT` body, and §9.1 telemetry JSON including `error_breakdown`; `\d admin_audit_logs` before/after migration `0009`.
 
 ---
 
@@ -740,7 +744,7 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 - **Acceptance Criteria**:
   - Correct `current_password` + valid `new_password` → `200 OK`; the password hash changes; other devices' sessions/refresh tokens are revoked (`security`) while the calling session continues to work without re-login.
   - Wrong `current_password` → `401 INVALID_CREDENTIALS`; no hash change and no revocation.
-  - Invalid `new_password` (< 8 bytes, > 72 bytes, containing NUL) → `422 VALIDATION_ERROR` before any verification or write.
+  - Invalid `new_password` (< 8 bytes, > 72 bytes, containing NUL) → `422 VALIDATION_ERROR` with `field="new_password"` before any verification or write.
   - OAuth-only user (no password hash) → `400 NO_PASSWORD_SET` with guidance to use the reset-link flow; no session is revoked.
   - An accepted change writes exactly one audit-log row; verification uses constant-time comparison (no timing oracle).
 - **Verification / Screenshot**:
@@ -777,14 +781,14 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
   - `app/core/ai/factory.py` + adapters: per-provider model whitelist; a supplied `model` outside it returns `400 UNSUPPORTED_MODEL` before dispatch; upstream unknown-model/deprecated-model errors map to `502 UPSTREAM_AI_ERROR` carrying the provider message.
   - `app/schemas/ai.py`: `page_content` ≤ 102,400 bytes (422), `dwell_time_seconds` ≤ 3600 (422); `app/schemas/quiz.py`: `page_text` ≤ 102,400 bytes (422).
   - `app/services/quiz_service.py`: ephemeral quiz submit with Redis unreachable → `503 SERVICE_DEGRADED` (distinct from the live-Redis `404 QUIZ_NOT_FOUND` expiry case).
-  - `.docs/development/deployment.md`: SSE production topology section (reverse-proxy buffering/stream-timeout settings, worker/stream-slot accounting, max 2 concurrent streams per user) — documentation-only.
+  - `.docs/development/deployment.md`: SSE production topology section (reverse-proxy buffering/stream-timeout settings, worker/stream-slot accounting, max 2 concurrent streams per user) — documentation-only. **Status (2026-11-29)**: the §6 base section (buffering, 180s timeout, heartbeat/LB idle handling, SIGTERM drain) already landed with the BE-32 heartbeat batch; the remaining sub-items are **worker/stream-slot accounting** and the **max 2 concurrent streams per user** note.
 - **Acceptance Criteria**:
   - A 101-mutation batch and a >256 KB batch both return `422 VALIDATION_ERROR` with zero mutations applied; a 100-mutation batch within 256 KB succeeds.
   - Push/pull under an artificially held user-row lock returns `503 SERVICE_DEGRADED` with `Retry-After` instead of hanging.
   - `model: "nonexistent-model"` against any provider returns `400 UNSUPPORTED_MODEL` before dispatch (no quota spent); a mocked upstream unknown-model response surfaces `502 UPSTREAM_AI_ERROR` with the provider message.
   - Oversized `page_content` (> 100 KB), `page_text` (> 102,400 bytes) and `dwell_time_seconds` (> 3600) each return `422 VALIDATION_ERROR` with the offending `field`.
   - Ephemeral quiz submit with Redis down returns `503 SERVICE_DEGRADED`; with Redis up but an expired entry it still returns `404 QUIZ_NOT_FOUND`.
-  - `deployment.md` contains the SSE production topology section with no endpoint-behavior changes implied.
+  - `deployment.md` contains the SSE production topology section including the worker/stream-slot accounting and max-2-concurrent-streams sub-items (the §6 base landed 2026-11-29), with no endpoint-behavior changes implied.
 - **Verification / Screenshot**:
   - Test: new `tests/integration/test_contract_hardening.py` (batch limits, lock contention with a held lock, model whitelist, size caps, Redis-outage quiz submit) plus existing sync/AI regressions.
   - Screenshot: Swagger UI showing the `422 VALIDATION_ERROR` bodies with `field` attribution, the `400 UNSUPPORTED_MODEL` body, and the `503 SERVICE_DEGRADED` + `Retry-After` response.
@@ -795,7 +799,7 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 
 ### [BE-32] Contract Mapping Alignment (Logout, Settings, Quiz Submit)
 - **Feature Reference**: Feature A, Features B/J, Feature F; `.docs/api/endpoints.md` §2.6, §3.4, §6.2; `.docs/api/error-codes.md` (`401 REFRESH_TOKEN_MISMATCH`, `409 SETTINGS_VERSION_CONFLICT`, `400 INVALID_PROVIDER_MODEL_PAIR`, `422 INVALID_ANSWER_SET`)
-- **Description**: Align three already-documented contracts with their FE-agreed error codes/mappings. (The fourth original item — sync push `create` mutations without `base_version` — was **implemented directly on 2026-11-29** in `app/schemas/sync.py` + `app/services/sync_service.py`, including the duplicate-`create` → `409 SYNC_CONFLICT` behavior; see endpoints §8.2. The same batch also implemented the 8-second SSE heartbeat comments in the stream generator (`app/services/ai_service.py`, deployment.md §6) and the provider-usage parsing prerequisite note (BE-20 relabel: `done` emits `total_tokens: null` until usage parsing lands).) No new tables and no migration for the remaining three items; error-mapping and schema-validation changes only.
+- **Description**: Align three already-documented contracts with their FE-agreed error codes/mappings. (The fourth original item — sync push `create` mutations without `base_version` — was **implemented directly on 2026-11-29** in `app/schemas/sync.py` + `app/services/sync_service.py`, including the duplicate-`create` → `409 SYNC_CONFLICT` behavior; see endpoints §8.2. The same batch also implemented the 8-second SSE heartbeat comments in the stream generator (`app/services/ai_service.py`, deployment.md §6), the mid-stream `403 UPSTREAM_KEY_INVALID` mapping + `429 STREAM_CONCURRENCY_EXCEEDED` `Retry-After: 30` (`app/core/ai/errors.py` + `app/core/redis.py`), and the `DELETE /api-keys/{provider}` default-provider reset (migration `0004_nullable_default_provider`) — all recorded in `implementation-status.md` "Post-audit code alignment (2026-11-29)" rather than under a roadmap number, and the provider-usage parsing prerequisite note (BE-20 relabel: `done` emits `total_tokens: null` until usage parsing lands).) No new tables and no migration for the remaining three items; error-mapping and schema-validation changes only.
 - **Plan & Codebase**:
   1. **Logout cross-session → `401 REFRESH_TOKEN_MISMATCH`** (currently `403 FORBIDDEN_RESOURCE`): `app/services/auth_service.py` + `app/routers/auth.py` (`POST /auth/logout`) — when the presented refresh token decodes successfully but its `sub`/`sid` do not match the access token's principal/session, raise `401 REFRESH_TOKEN_MISMATCH` with the uniform anti-enumeration body (endpoints §2.6) instead of `403 FORBIDDEN_RESOURCE`. Handling of undecodable tokens (`401 TOKEN_INVALID`) is unchanged.
   2. **Stale settings version → `409 SETTINGS_VERSION_CONFLICT` + `400 INVALID_PROVIDER_MODEL_PAIR`** (currently `409 SYNC_CONFLICT`): `app/services/user_service.py` + `app/routers/users.py` (`PATCH /users/me/settings`, including the shared PATCH/sync normalization helper) — a version mismatch under the user lock returns `409 SETTINGS_VERSION_CONFLICT` carrying the server record and the client's submitted `version` (endpoints §3.4); a resulting `default_model` outside `default_provider`'s supported set returns `400 INVALID_PROVIDER_MODEL_PAIR` with `field="default_model"` before any write. `409 SYNC_CONFLICT` remains for sync push mutations.
@@ -807,3 +811,24 @@ Phase 16: Contract Alignment (BE↔FE error-code mapping)
 - **Verification / Screenshot**:
   - Test: new `tests/integration/test_contract_mapping_alignment.py` (cross-session logout 401, settings conflict/pair codes, quiz answer-set 422 + already-submitted precedence) plus existing auth/settings/quiz regression files. (The sync `create` acceptance moved out with the item — covered by `tests/integration/test_final_fixes.py` since the 2026-11-29 implementation.)
   - Screenshot: Swagger UI showing the `401 REFRESH_TOKEN_MISMATCH`, `409 SETTINGS_VERSION_CONFLICT` and `422 INVALID_ANSWER_SET` bodies.
+
+---
+
+## Phase 17: Measurement & Evaluation Enablement (NFRs / VT-13, VT-18)
+
+### [BE-33] Performance Test Harness & AI Quality Evaluation Enablement
+- **Feature Reference**: SRS §3.3 NFRs; VT-13 (`.docs/development/performance-test-plan.md`); VT-18 (`.docs/technical/ai-quality-evaluation.md`); BG-08
+- **Description**: Turn the two plan-only documents into executable, approved acceptance criteria: (1) approve the DRAFT thresholds of VT-13 (P-01…P-08) and VT-18 (AI-01…AI-04) via the SRS release checklist; (2) build the load-test harness assets for scenarios S1–S7; (3) build the offline groundedness evaluation dataset (50–100 cases, buckets A/B/C), the §4.2 pre-check script and the human-scoring rubric. No application code changes — this task delivers test/evaluation assets and approved thresholds only, removing the "DRAFT — pending approval" status that currently blocks both plans from being used as acceptance criteria.
+- **Plan & Codebase**:
+  - Threshold approval: record approved values for P-01…P-08 (performance-test-plan §2) and AI-01…AI-04 (ai-quality-evaluation §5) in the SRS release checklist; replace every "DRAFT — pending approval" marker in both plan documents with the approved value and the approval date.
+  - `tests/performance/` (or the harness location designated by VT-13 §7 — assets live outside the docs): k6/locust scripts for scenarios S1–S7 (§4) with fixtures and seed data; run instructions added to `.docs/development/commands.md`.
+  - `tests/evaluation/`: groundedness dataset (JSONL, ≥ 50 cases across buckets A page-grounded / B mixed / C external per ai-quality-evaluation §3), the §4.2 offline pre-check script, and the human-rater rubric + scoring sheet template (§4).
+  - CI wiring decision: scheduled (nightly) vs manual invocation for the performance harness; document the decision and invocation commands in `commands.md`.
+- **Acceptance Criteria**:
+  - Every threshold in VT-13 §2 (P-01…P-08) and VT-18 §5 (AI-01…AI-04) is approved — no "DRAFT — pending approval" markers remain — with a recorded approval date and approver.
+  - Running the harness produces a report mapping measured values to P-01…P-08; at least one full S1–S7 run is archived as the baseline for future regressions.
+  - The evaluation dataset covers all three buckets with ≥ 50 cases; the pre-check script runs offline and emits per-case verdicts; a scored sample (≥ 2 independent raters) validates the rubric's inter-rater agreement per VT-18 §4.
+  - `.docs/development/implementation-status.md` is updated to reflect BE-33 completion (thresholds approved, assets delivered).
+- **Verification / Screenshot**:
+  - Test: archived baseline performance report covering S1–S7; pre-check script output over the dataset; completed scoring sheet from the rater sample.
+  - Screenshot: baseline performance report (per-scenario metrics vs approved thresholds) and the pre-check script summary output.

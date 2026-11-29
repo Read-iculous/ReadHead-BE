@@ -28,9 +28,11 @@ erDiagram
         string email UK
         string hashed_password
         string full_name
+        string avatar_url
         string role
         string status
         boolean is_active
+        boolean is_verified
         datetime sync_clock
         datetime created_at
     }
@@ -77,8 +79,10 @@ erDiagram
         string default_provider
         string default_model
         string target_language
+        string explanation_level
         jsonb accessibility_profile
         boolean proactive_assistance_enabled
+        string proactive_sensitivity
         boolean data_protection_mode
         boolean privacy_mode_enabled
         jsonb blacklisted_domains
@@ -198,13 +202,13 @@ erDiagram
 
 ## 2. Foreign Key & Cascade Policies
 - **User Cascade**: When a `user` is deleted, all dependent records (`oauth_accounts`, `auth_sessions`, `refresh_tokens`, `user_api_keys`, `user_settings`, `conversations`, `reading_history`, `highlights`, `quiz_records`, `ai_feedback`, `email_verification_tokens`, `password_reset_tokens`, `usage_daily`) are **CASCADED** (`ON DELETE CASCADE`).
-- **Admin Audit Trail**: `admin_audit_logs.actor_user_id` is **CASCADED** (`ON DELETE CASCADE` — audit rows of a deleted admin actor are removed), while `admin_audit_logs.target_user_id` is **SET NULL** (`ON DELETE SET NULL` — deleting a targeted account preserves the audit row; see schema §2.16; planned — BE-27, migration `0008`).
+- **Admin Audit Trail**: `admin_audit_logs.actor_user_id` is **CASCADED** (`ON DELETE CASCADE` — audit rows of a deleted admin actor are removed), while `admin_audit_logs.target_user_id` is **SET NULL** (`ON DELETE SET NULL` — deleting a targeted account preserves the audit row; see schema §2.16; planned — BE-27, migration `0009`).
 - **Session Cascade**: Physical deletion of an `auth_sessions` row cascades its refresh-token chain. Logout normally revokes the row instead of deleting it. Token `[session_id, user_id]` must reference the matching session owner.
 - **Conversation Cascade**: When a `conversation` is deleted, child `messages` are **CASCADED** (`ON DELETE CASCADE`).
 - **Message Cascade**: When a `message` is deleted, its `ai_feedback` is **CASCADED**.
-- **`reading_history.is_bookmarked` note**: the column is **still present in the current schema** (`app/models/reading_history.py`) but is exposed by no endpoint or sync payload; dropping it is planned — BE-26 (migration `0007`, not yet implemented). Bookmarks are not a backend feature.
-- **Token tables note**: `email_verification_tokens` and `password_reset_tokens` store only SHA-256 hex digests of single-use 256-bit URL-safe tokens (unique `token_hash`, nullable `used_at`); TTLs are `VERIFICATION_TOKEN_TTL_HOURS` = 24h and `PASSWORD_RESET_TOKEN_TTL_MINUTES` = 30 minutes per ADR-021 (planned — BE-19, migration `0004`).
-- **`usage_daily` note**: unique `[user_id, date, provider, model]` with atomic upsert-increment counters (planned — BE-20, migration `0005`); not part of `/sync`.
+- **`reading_history.is_bookmarked` note**: the column is **still present in the current schema** (`app/models/reading_history.py`) but is exposed by no endpoint or sync payload; dropping it is planned — BE-26 (migration `0008`, not yet implemented). Bookmarks are not a backend feature.
+- **Token tables note**: `email_verification_tokens` and `password_reset_tokens` store only SHA-256 hex digests of single-use 256-bit URL-safe tokens (unique `token_hash`, nullable `used_at`); TTLs are `VERIFICATION_TOKEN_TTL_HOURS` = 24h and `PASSWORD_RESET_TOKEN_TTL_MINUTES` = 30 minutes per ADR-021 (planned — BE-19, migration `0005`).
+- **`usage_daily` note**: unique `[user_id, date, provider, model]` with atomic upsert-increment counters (planned — BE-20, migration `0006`); not part of `/sync`.
 - **Index Recommendations**:
   - `users(email)`: Unique index.
   - `user_api_keys(user_id, provider)`: Unique index.

@@ -49,6 +49,7 @@ All environment variables are loaded and validated at startup using Pydantic Set
 | `INSIGHT_DIFFICULTY_THRESHOLD` | No | `0.6` | Average score below which a declining quiz trend marks the domain's difficulty signal (endpoints §3.8; planned — BE-24) |
 | `INSIGHT_MIN_QUIZZES` | No | `2` | Minimum submitted quizzes per domain before `has_sufficient_data` becomes `true` (endpoints §3.8; planned — BE-24) |
 | `INSIGHT_MIN_TURNS` | No | `3` | Minimum user turns per domain before `has_sufficient_data` becomes `true` (endpoints §3.8; planned — BE-24) |
+| `INSIGHT_DAILY_CAP_PER_DOMAIN` | No | `2` | Maximum insight-enriched proactive responses per `(user, domain)` per 24h (Redis counter `insight_cap:{user_id}:{domain}`, TTL 24h); cap reached → the plain hint returns without the `insight` field (endpoints §5.3; ADR-018; planned — BE-24) |
 | `EXPORT_SIZE_WARNING_BYTES` | No | `52428800` | Serialized-bundle size threshold (50 MB) above which the `GET /users/me/export` bundle header includes a `size_warning` advising file download instead of inline rendering (endpoints §3.6; planned — BE-25) |
 
 > **Note**: These variables are planned — BE-24/BE-25 and are **not yet defined in `app/core/config.py`**; they are silently ignored if supplied today (`extra="ignore"`). Threshold defaults are cross-checked against endpoints §3.8 and the export size contract in endpoints §3.6.
