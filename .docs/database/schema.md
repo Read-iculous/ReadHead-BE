@@ -81,7 +81,7 @@ User-level configuration, accessibility profile, proactive assistance, and priva
 | `default_provider` | `VARCHAR(50)` | NO | `'gemini'` | Default AI provider |
 | `default_model` | `VARCHAR(100)` | NO | `'gemini-1.5-flash'` | Default AI model name |
 | `target_language` | `VARCHAR(10)` | NO | `'vi'` | Preferred translation language; one of `vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es` |
-| `ui_language` | `VARCHAR(10)` | NO | `'vi'` | Extension UI language: `vi` or `en`; governs interface text only, separate from translation (planned — BE-23 column, BE-21 enum validation; migration `0006` not yet implemented) |
+| `ui_language` | `VARCHAR(10)` | NO | `'vi'` | Extension UI language: `vi` or `en`; governs interface text only, separate from translation (planned — BE-21 column and enum validation; migration `0006` not yet implemented) |
 | `explanation_level` | `VARCHAR(20)` | NO | `'standard'` | `simple`, `standard`, `expert` |
 | `accessibility_profile` | `JSONB` | NO | `'{"dyslexia_font": false, "font_size_delta": 0, "line_spacing": 1.5, "bionic_reading": false, "high_contrast": false}'` | Accessibility & page styling preferences (BG-06, BR-11) |
 | `proactive_assistance_enabled`| `BOOLEAN` | NO | `TRUE` | Whether to suggest tips on reading slowdowns (Feature G) |
@@ -226,7 +226,7 @@ Single-use hashed tokens sent via Resend to reset a forgotten password. Same has
 | `id` | `UUID` | NO | `gen_random_uuid()` | Primary Key |
 | `user_id` | `UUID` | NO | — | FK -> `users.id` (ON DELETE CASCADE) |
 | `token_hash` | `VARCHAR(255)` | NO | — | Unique SHA-256 hex digest of the reset token; plaintext never persisted |
-| `expires_at` | `TIMESTAMPTZ` | NO | — | Expiration timestamp (`PASSWORD_RESET_TOKEN_TTL_MINUTES`, default 60 minutes); expired tokens return `400 RESET_TOKEN_EXPIRED` |
+| `expires_at` | `TIMESTAMPTZ` | NO | — | Expiration timestamp (`PASSWORD_RESET_TOKEN_TTL_MINUTES`, default 30 minutes per ADR-021); expired tokens return `400 RESET_TOKEN_EXPIRED` |
 | `used_at` | `TIMESTAMPTZ` | YES | NULL | Set when the token is consumed; a used token cannot be replayed |
 | `created_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Token issuance timestamp |
 *(Unique `token_hash`; indexes on `(user_id)` and `(token_hash)`. Successful reset consumes the token, updates the password and revokes every `auth_sessions` row of the user with reason `security` — see `.docs/technical/auth-flow.md` §2.5 and §2.8. As with `email_verification_tokens`, no automated token-purge maintenance job exists in the code yet — only manual CLI cleanup (ADR-020 cleanup job deferred).)*

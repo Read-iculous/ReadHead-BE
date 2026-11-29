@@ -195,7 +195,7 @@
 - **Decision**:
   1. **Provider**: Send all transactional email (verification, reset, provider-link notifications) through **Resend** via its HTTPS REST API using direct `httpx` calls — matching the project's existing direct-httpx pattern for simple JSON integrations; no dedicated SDK. Configure SPF/DKIM/DMARC for the sending domain.
   2. **Mandatory verification**: Password registration creates the account with `is_verified = FALSE`, dispatches the verification email fire-and-forget (3 retries with exponential backoff; mail failure NEVER fails registration), and login stays blocked with `403 EMAIL_NOT_VERIFIED` (broadened: password login AND unverified-provider OAuth) until the emailed token is consumed. OAuth (Google/GitHub) accounts are verified by their provider.
-  3. **Tokens hashed-at-rest**: Verification/reset tokens are 256-bit URL-safe CSPRNG values; the database stores only their SHA-256 hex digests (`email_verification_tokens` / `password_reset_tokens`, migration `0004`). Plaintext tokens exist solely inside email links. Single-use (`used_at`), TTL-bounded (24h verification / 60-minute reset), constant-time comparison.
+  3. **Tokens hashed-at-rest**: Verification/reset tokens are 256-bit URL-safe CSPRNG values; the database stores only their SHA-256 hex digests (`email_verification_tokens` / `password_reset_tokens`, migration `0004`). Plaintext tokens exist solely inside email links. Single-use (`used_at`), TTL-bounded (24h verification / 30-minute reset — superseded by ADR-021), constant-time comparison.
   4. **Revoke-all-on-reset**: A successful password reset consumes the token and revokes EVERY `auth_sessions` row of the user with reason `security`, reusing the ADR-004/auth-flow §2.5 revocation mechanism; all devices must sign in again.
   5. **Anti-abuse**: Neutral always-200 forgot/resend responses with stable timing (anti-enumeration), 3/hour per-email resend cap plus the shared auth bucket (email bombing), uniform 401 login failures (credential stuffing), and no token/mail-payload logging (`FR-OPS-03`).
 - **Consequences**:
@@ -285,8 +285,19 @@
 - **Decision**:
   1. **Supported translation language list is final**: `vi, en, ja, zh, ko, fr, de, es`. These eight languages were previously used implicitly across `.docs/api/endpoints.md` and `.docs/api/error-codes.md`; they are now formally approved. Extending the list requires a BRS revisit. `ui_language` remains `{vi, en}`.
   2. **Requests containing both sensitive and non-sensitive content are blocked in their entirety** (`400 SENSITIVE_DATA_DETECTED`): there is no partial-allow or auto-sanitize mechanism in the MVP. The user must edit/remove the sensitive parts and manually resend. This aligns with FR-SEC-06 and the existing check-sensitive flow, and no auto-resubmission is performed (FR-SEC-08; consistent with ADR-009's no-silent-retry rule).
-  3. **Token TTLs (BE-19)**: email verification tokens last **24 hours**; password reset tokens last **30 minutes** (this supersedes the 60-minute reset value noted in ADR-015 and `.docs/technical/environment-variables.md`, whose table is to be updated when BE-19 lands). Admin audit-log retention stays **90 days** (ADR-020).
+  3. **Token TTLs (BE-19)**: email verification tokens last **24 hours**; password reset tokens last **30 minutes** (this supersedes the reset TTL originally noted in ADR-015, which now states the 30-minute value; the `.docs/technical/environment-variables.md` table has already been updated to the 30-minute default). Admin audit-log retention stays **90 days** (ADR-020).
 - **Consequences**:
   - *Language list*: adding a new translation language later is a contract change (settings and `target_language` validation, `400 UNSUPPORTED_LANGUAGE`) plus FE i18n work — not a configuration toggle.
   - *Mixed content*: block-all favors safety over UX — the whole request is rejected even when only a fragment is sensitive, and the user must manually edit and resend; nothing is transmitted to providers without explicit user action.
   - *TTLs*: 24h verification / 30-minute reset are environment-configurable defaults (`VERIFICATION_TOKEN_TTL_HOURS`, `PASSWORD_RESET_TOKEN_TTL_MINUTES`); audit-log retention remains bounded at 90 days per ADR-020.
+
+---
+
+## ADR-022: Change-Password Semantics (planned — BE-29, docs complete; NOT implemented)
+- **Status**: Accepted (docs complete; NOT implemented — BE-29)
+- **Context**: BE-29 introduces `PATCH /users/me/password` for password accounts. Three questions needed fixed semantics: how to verify the old password, what happens to other sessions on success, and what OAuth-only accounts receive.
+- **Decision**:
+  1. The current password is verified **constant-time** (same discipline as login: bcrypt under the shared comparison policy; no timing or existence oracles).
+  2. On success, **every other `auth_sessions` row of the user is revoked with reason `security`** while the **current session is kept alive** — the calling device stays signed in; all other devices must log in again.
+  3. OAuth-only accounts (NULL `hashed_password`) receive **`400 NO_PASSWORD_SET`**; they have no password to change, and setting an initial password in-app is out of MVP scope (admin reset-link path only).
+- **Consequences**: Stolen sessions on other devices are cut off immediately without disturbing the legitimate caller; OAuth-only users get an explicit domain error instead of a generic failure. See `.docs/technical/auth-flow.md` §2.10.

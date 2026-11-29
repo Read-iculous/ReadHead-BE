@@ -36,10 +36,22 @@ All environment variables are loaded and validated at startup using Pydantic Set
 | `MAIL_FROM_ADDRESS` | Conditional | `""` | Verified sender address for all Resend email (e.g. `no-reply@readhead.io`); must belong to a domain with SPF/DKIM/DMARC configured (see runbook in `.docs/development/commands.md`) |
 | `APP_BASE_URL` | Conditional | `""` | Public backend base URL used to build verification and password-reset links inside emails (e.g. `https://api.readhead.io`) |
 | `VERIFICATION_TOKEN_TTL_HOURS` | No | `24` | Lifetime of email verification tokens; expired tokens return `400 VERIFICATION_TOKEN_EXPIRED` |
-| `PASSWORD_RESET_TOKEN_TTL_MINUTES` | No | `30` | Lifetime of password reset tokens; expired tokens return `400 RESET_TOKEN_EXPIRED`. Default **30 minutes per ADR-021** (supersedes the previous 60-minute value in ADR-015) |
+| `PASSWORD_RESET_TOKEN_TTL_MINUTES` | No | `30` | Lifetime of password reset tokens; expired tokens return `400 RESET_TOKEN_EXPIRED`. Default **30 minutes per ADR-021** (supersedes the original reset TTL in ADR-015) |
 | `VERIFICATION_RESEND_LIMIT_PER_HOUR` | No | `3` | Maximum verification email resends per email address per hour (per-email limit; the shared `AUTH_REQUESTS_PER_MINUTE` auth bucket still applies) |
 
 > **Note**: These variables are planned — BE-19 and are **not yet defined in `app/core/config.py`**. Because `config.py` uses `extra="ignore"` in its `SettingsConfigDict`, they are **silently ignored** if supplied today; they only take effect once BE-19 is implemented.
+
+### Planned — BE-24 / BE-25 (not yet in config.py)
+
+| Variable Name | Required | Default Value | Description |
+|---|---|---|---|
+| `INSIGHT_QUIZ_WINDOW` | No | `5` | Number of recent submitted quizzes compared against the preceding window for the quiz-trend rule in `GET /users/me/reading-insights` (endpoints §3.8; planned — BE-24) |
+| `INSIGHT_DIFFICULTY_THRESHOLD` | No | `0.6` | Average score below which a declining quiz trend marks the domain's difficulty signal (endpoints §3.8; planned — BE-24) |
+| `INSIGHT_MIN_QUIZZES` | No | `2` | Minimum submitted quizzes per domain before `has_sufficient_data` becomes `true` (endpoints §3.8; planned — BE-24) |
+| `INSIGHT_MIN_TURNS` | No | `3` | Minimum user turns per domain before `has_sufficient_data` becomes `true` (endpoints §3.8; planned — BE-24) |
+| `EXPORT_SIZE_WARNING_BYTES` | No | `52428800` | Serialized-bundle size threshold (50 MB) above which the `GET /users/me/export` bundle header includes a `size_warning` advising file download instead of inline rendering (endpoints §3.6; planned — BE-25) |
+
+> **Note**: These variables are planned — BE-24/BE-25 and are **not yet defined in `app/core/config.py`**; they are silently ignored if supplied today (`extra="ignore"`). Threshold defaults are cross-checked against endpoints §3.8 and the export size contract in endpoints §3.6.
 
 ### Keyring Startup Validation and Rotation
 - A non-empty `ENCRYPTION_MASTER_KEYS` takes precedence; otherwise map `ENCRYPTION_MASTER_KEY` to `CURRENT_KEY_VERSION` as the single-key development fallback.
@@ -110,7 +122,7 @@ RESEND_API_KEY=
 MAIL_FROM_ADDRESS=noreply@resend.dev
 APP_BASE_URL=http://localhost:8000
 VERIFICATION_TOKEN_TTL_HOURS=24
-# 30 minutes per ADR-021 (supersedes ADR-015's 60-minute value)
+# 30 minutes per ADR-021 (supersedes the original reset TTL in ADR-015)
 PASSWORD_RESET_TOKEN_TTL_MINUTES=30
 VERIFICATION_RESEND_LIMIT_PER_HOUR=3
 ```

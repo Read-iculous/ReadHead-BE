@@ -31,7 +31,7 @@ class UserSetting(Identity, Updated, Base):
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), unique=True
     )
-    default_provider: Mapped[str] = mapped_column(
+    default_provider: Mapped[str | None] = mapped_column(
         String(50), default="gemini", server_default="gemini"
     )
     default_model: Mapped[str] = mapped_column(

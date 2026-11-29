@@ -43,6 +43,15 @@ Long-running synchronous requests (export §3.7, quiz generate §6.1, bulk delet
   2. `GET /api/v1/health`: Raw JSON object (unwrapped) for monitoring compatibility (Kubernetes, Prometheus).
   3. `POST /api/v1/ai/stream`: Server-Sent Events stream (`text/event-stream`).
 
+### Global Pagination Rules
+
+All paginated list endpoints share one convention:
+
+- `page` (default 1, minimum 1) and `page_size` (default **20**, bounded **1–100**); values outside the bound return `422 VALIDATION_ERROR`.
+- **Per-endpoint defaults**: `page_size` defaults to **20** on `GET /conversations` (§7.1), `GET /reading/history` (§7.5) and `GET /reading/highlights` (§7.8); it defaults to **50** on `GET /conversations/{id}/messages` (§7.2), quiz history (§6.3, planned — BE-22) and every admin list (§9.2, §9.4, §9.6). Bounds are the same everywhere (1–100).
+- A `page` beyond `total_pages` is **not an error**: the endpoint returns `200 OK` with an empty `items` array and the accurate `total` / `total_pages` counters, so the client can detect the exhausted range without special error handling.
+- Applies to: conversations (§7.1), messages (§7.2), highlights (§7.8), reading history (§7.5), quiz history (§6.3), admin users (§9.2), admin feedback (§9.4) and admin audit-logs (§9.6).
+
 ---
 
 ## 1. System Health & Diagnostics (`/api/v1/health` — Feature L)
@@ -225,9 +234,12 @@ Long-running synchronous requests (export §3.7, quiz generate §6.1, bulk delet
 
 ### 2.6 POST `/api/v1/auth/logout`
 - **Description**: Verify the refresh token belongs to the authenticated access-token `sid`, then atomically revoke that `auth_sessions` row and all active tokens in its rotation chain (`logout` reason). Delete every exact grace mapping indexed by `refresh_grace_keys:{sid}`; mappings keyed by earlier tokens must also become unusable. Publish the session-revocation marker. DB revocation is authoritative if Redis cleanup fails. Other device sessions remain active; see auth-flow §2.4.
+- **Cross-session refresh token**: If the presented refresh token decodes successfully but its `sub`/`sid` do not match the access token's principal/session, the endpoint returns `401 REFRESH_TOKEN_MISMATCH`. **Anti-enumeration**: the response is a uniform `401` that reveals nothing about the other session's existence or state; the client treats it as "this refresh token is not usable here", clears stored tokens and signs out locally (it must NOT probe other sessions or retry with different tokens).
 - **Auth**: Required
 - **Request Body**: `{"refresh_token": "jwt..."}`
 - **Response**: `204 No Content`
+- **Error codes**: `401 REFRESH_TOKEN_MISMATCH` (refresh token belongs to another session/user — see above), `401 TOKEN_INVALID` (unknown, expired or malformed refresh token), `422 VALIDATION_ERROR` (missing/malformed body).
+- **Status**: the `401 REFRESH_TOKEN_MISMATCH` mapping is planned — BE-32; the current implementation returns `403 FORBIDDEN_RESOURCE` for a cross-session token.
 
 ### 2.7 Email Verification & Password Reset (`/api/v1/auth` — Feature A, BE-19)
 All four endpoints share anti-enumeration discipline: responses never reveal whether an email address is registered, already verified or awaiting verification. Rate limits combine the shared `AUTH_REQUESTS_PER_MINUTE` bucket (20/min per client identity) with the per-email resend cap (default 3/hour). Email delivery uses Resend and is fire-and-forget: mail failures never fail the HTTP response (see auth-flow §2.7–2.8).
@@ -256,7 +268,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Error codes**: `400 VERIFICATION_TOKEN_EXPIRED` (known hash, past `expires_at`), `400 VERIFICATION_TOKEN_INVALID` (unknown hash or already-consumed token), `422 VALIDATION_ERROR` (missing/malformed token).
 
 #### 2.7.3 POST `/api/v1/auth/forgot-password`
-- **Description**: Request a password reset link. Sends a 60-minute reset link via Resend when the address exists. **Anti-enumeration: ALWAYS `200 OK` with an identical neutral message** whether or not the account exists; response time is held stable (token hashing/email dispatch deferred or padded) so timing cannot distinguish registered addresses.
+- **Description**: Request a password reset link. Sends a 30-minute reset link (ADR-021) via Resend when the address exists. **Anti-enumeration: ALWAYS `200 OK` with an identical neutral message** whether or not the account exists; response time is held stable (token hashing/email dispatch deferred or padded) so timing cannot distinguish registered addresses.
 - **Abuse controls**: Shares the per-email cap (3/hour) and the shared auth bucket with §2.7.1 to prevent email bombing; repeated requests for an existing pending token may reuse/replace it without extending attacker-controlled behavior.
 - **Auth**: Public
 - **Request Body**: `{"email": "user@example.com"}`
@@ -345,7 +357,10 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Description**: Update user preferences or accessibility settings. Requires optimistic version lock.
 - **Auth**: Required
 - **Request Body**: Partial settings object including `"version": 1`.
+- **Optimistic version lock (`409 SETTINGS_VERSION_CONFLICT`)**: the `version` field is compared against the stored settings version under the user lock. On mismatch (settings were changed on another device), the request returns `409 SETTINGS_VERSION_CONFLICT` carrying the server record and the client's submitted version — the client re-reads `GET /users/me/settings` (§3.3), re-applies its change on top and retries. It must never blind-overwrite.
 - Changing `default_provider` without specifying `default_model` selects that provider's configured default in `DEFAULT_MODELS`. An explicit model is preserved; updating the same provider without a model preserves an existing custom model. Sync push settings uses the same rules. This selects a provider/model pairing; actual model availability still depends on the upstream account.
+- **Provider/model pair validation (`400 INVALID_PROVIDER_MODEL_PAIR`)**: when the resulting `default_model` does not belong to `default_provider`'s supported model set, the request returns `400 INVALID_PROVIDER_MODEL_PAIR` with `field="default_model"` before any write. No such error exists for the provider alone — an unsupported provider string keeps `400 UNSUPPORTED_PROVIDER`.
+- **Unknown/extra keys**: request-body keys that are not recognized settings fields are **rejected with `422 VALIDATION_ERROR`** (`extra="forbid"` on the request schema): the request fails and nothing is persisted. `version` is a **required field of every PATCH** — omitting it is `422 VALIDATION_ERROR`; sending unknown keys alongside a valid `version` is also rejected.
 - **Language fields**:
   - `ui_language` (extension UI language) accepts only `vi` or `en`; any other value returns `400 UNSUPPORTED_LANGUAGE` (with `field="ui_language"`). It governs interface text only and is intentionally separate from translation.
   - `target_language` (translation output) accepts one of the supported translation languages: `vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es`; any other value returns `400 UNSUPPORTED_LANGUAGE` (with `field="target_language"`).
@@ -354,8 +369,9 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - Revoking consent sets the flag to `FALSE` only; it does **NOT** delete previously stored data (the client prompts the user about existing data).
   - Takes effect immediately: the flag is re-read under the user row lock before any personalization use (ISSUE-015 pattern, ADR-017).
   - The field is part of the synchronized `settings` entity (§8), so revocation propagates to all devices.
-- Domain blacklist matching normalizes hosts and patterns to IDNA and strips the DNS root dot after conversion. Unicode root-dot forms U+3002 / U+FF0E / U+FF61 cannot bypass a blocked hostname; wildcard semantics are preserved.
-- **Status**: the `400 UNSUPPORTED_LANGUAGE` validation for `ui_language`/`target_language` is planned — BE-21; not yet implemented.
+- Domain blacklist matching normalizes hosts and patterns to IDNA and strips the DNS root dot after conversion. Unicode root-dot forms U+3002 / U+FF0E / U+FF61 cannot bypass a blocked hostname; wildcard semantics are preserved. `blacklisted_domains` accepts at most **100 entries**, each a hostname pattern of at most 255 characters without `/` or `:` — violations return `422 VALIDATION_ERROR`.
+- **Status**: the `400 UNSUPPORTED_LANGUAGE` validation for `ui_language`/`target_language` is planned — BE-21; not yet implemented. The `409 SETTINGS_VERSION_CONFLICT` and `400 INVALID_PROVIDER_MODEL_PAIR` codes are planned — BE-32; the current implementation returns `409 SYNC_CONFLICT` for a stale settings version.
+- **Error codes**: `409 SETTINGS_VERSION_CONFLICT` (stale `version`), `400 INVALID_PROVIDER_MODEL_PAIR` (`default_model` not in `default_provider`'s set), `400 UNSUPPORTED_LANGUAGE` (planned — BE-21), `400 UNSUPPORTED_PROVIDER`, `422 VALIDATION_ERROR` (missing `version`, wrong types, NUL/invalid text).
 - **Response**: `200 OK` (Updated settings object with incremented version)
   ```json
   {
@@ -475,8 +491,9 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - **Error codes**: `429 RATE_LIMIT_EXCEEDED` (5/min export cap or general bucket), `503 SERVICE_DEGRADED` not applicable (pure DB read).
+- **Status**: planned — BE-25; not yet implemented (see `implementation-status.md`).
 
-### 3.8 GET `/api/v1/users/me/reading-insights?from&to` (Comprehension Insights — Tầng 2)
+### 3.8 GET `/api/v1/users/me/reading-insights` (Comprehension Insights — Tầng 2)
 - **Description**: Rule-based comprehension insight aggregates per `(user, domain)` (Tầng 2), computed **on-the-fly** from `quiz_records` and `messages`⋈`conversations` — no new table, no ML, no sync entity. Dwell/reading time is only a secondary signal. Thresholds and rules are **configuration constants/env values, never hard-coded logic**, so tuning does not require code changes. See ADR-018.
 - **Consent gate (ADR-017)**: *Viewing* the insight requires NO consent — it aggregates the user's own data and is returned whenever sufficient data exists. *Using* the insight to modulate AI behavior (e.g. the proactive `insight` field, §5.3) DOES require `personalization_consent`, re-read under the user row lock at the point of use per ADR-017. This endpoint therefore always returns the data; enforcement lives in §5.3.
 - **Privacy Mode**: While Privacy Mode is enabled no new signals are written (no history rows, no conversations/messages, no persistent quizzes). Aggregates are computed exclusively from previously stored rows; the response degrades naturally as old data ages out of the range.
@@ -507,6 +524,27 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - **Error codes**: `422 VALIDATION_ERROR` (missing/bad dates or range over 366 days). Rate bucket: general API bucket.
+- **Status**: planned — BE-24; not yet implemented (see `implementation-status.md`).
+
+### 3.9 PATCH `/api/v1/users/me/password` (Change Password — BE-29, planned)
+- **Description**: Change the password of a password account (ADR-022, auth-flow §2.10). The `current_password` is verified with the same constant-time discipline as login (bcrypt under the shared comparison policy; no timing or existence oracle). On success the bcrypt hash is updated and **every `auth_sessions` row of the user EXCEPT the current one is revoked with reason `security`** (mechanism of auth-flow §2.5): all other devices must sign in again, while the calling session and its refresh chain stay alive without re-authentication.
+- **Password rule**: identical to registration — `new_password` accepts 8–72 UTF-8 bytes, NUL (`U+0000`) rejected; complexity (mixed case, digit, symbol) is RECOMMENDED but not server-enforced. Violations return `422 VALIDATION_ERROR` with `field="new_password"` **before** any verification or write.
+- **OAuth-only accounts**: an account without a `hashed_password` (social login only) has no password to change and returns `400 NO_PASSWORD_SET` with guidance pointing to the admin reset-link flow (§9.5) for first-time password setup. No session is revoked. Setting an initial password in-app is out of MVP scope (project-overview §6).
+- **Audit**: every accepted change writes exactly one `admin_audit_logs` row (`actor_user_id` = `target_user_id` = the user, `action = "password_changed"`, `request_id` from the correlation context — schema §2.16).
+- **Auth**: Required
+- **Request Body**:
+  ```json
+  {
+    "current_password": "CurrentPassword123!",
+    "new_password": "NewSecurePassword123!"
+  }
+  ```
+- **Response**: `200 OK`
+  ```json
+  {"data": null, "message": "Password changed. Other devices have been signed out."}
+  ```
+- **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password` — no hash change, no revocation; consistent with login §2.2 and change-email §3.5), `400 NO_PASSWORD_SET` (OAuth-only account), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL).
+- **Status**: planned — BE-29; not yet implemented (see `implementation-status.md`).
 
 ---
 
@@ -547,7 +585,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 4.3 DELETE `/api/v1/api-keys/{provider}`
 - **Description**: Remove an API key for a specific provider. Side effects on related state:
   - If the removed key row has `is_active = TRUE`, the active flag is cleared along with the row.
-  - If the user's `default_provider` (settings) equals the deleted provider, `default_provider` reverts to `NULL`; any stored `default_model` for it is kept but unused until a provider is selected again. The next `/api/v1/ai/stream` without an explicit provider then returns `400 NO_ACTIVE_API_KEY` (no usable provider configured).
+  - If the user's `default_provider` (settings) equals the deleted provider, `default_provider` reverts to `NULL` (implemented 2026-11-29, migration `0004_nullable_default_provider`); any stored `default_model` for it is kept but unused until a provider is selected again. The reset bumps the settings `version`, so `GET /users/me/settings` and `POST /sync/pull` report `default_provider: null` and a new `version` afterwards. The next `/api/v1/ai/stream` without an explicit provider then returns `400 NO_ACTIVE_API_KEY` (no usable provider configured).
+- **In-flight streams continue (admission-time authorization)**: a stream already admitted with the key runs to completion even after the key is deleted — authorization is performed once at stream admission (§5.2) and never re-checked against the key store mid-stream. Only **subsequent** stream requests for that provider fail with `400 NO_ACTIVE_API_KEY`.
 - **Auth**: Required
 - **Response**: `204 No Content`
 - **Error codes**: `404 API_KEY_NOT_FOUND` (no key registered for the provider).
@@ -581,6 +620,12 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     }
   }
   ```
+- **Error spec**:
+  - `text` accepts at most **150,000 characters** (`SensitiveCheckRequest.text`); longer values return `422 VALIDATION_ERROR` with `field="text"`.
+  - Empty or whitespace-only `text` → `422 VALIDATION_ERROR` with `field="text"` (nothing to inspect; planned enforcement — contract finalized; the current implementation returns `200` with an empty result for empty text).
+  - Oversized page content: the 100 KB (102,400 bytes) UTF-8 `page_content` cap is enforced at `/ai/stream` admission (§5.2, planned — BE-31), which is where the full-page text is submitted; an oversized `page_content` returns `422 VALIDATION_ERROR` with `field="page_content"` there. The application never returns `413` — that status stays the reverse proxy's responsibility (ISSUE-038, see the framework-level notes above).
+  - Rate bucket: shares the **AI bucket** (`AI_REQUESTS_PER_MINUTE`, 30/min default) with the other generation endpoints (§5.2, §5.3) — exceeding it returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
+- **Error codes**: `422 VALIDATION_ERROR` (empty `text`; planned), `429 RATE_LIMIT_EXCEEDED` (AI bucket, `Retry-After`).
 
 ### 5.2 POST `/api/v1/ai/stream` (SSE Endpoint — Feature E)
 - **Description**: Unified Server-Sent Events stream for AI tasks (Explain, Summarize, Translate, Simplify, Chat).
@@ -617,6 +662,9 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     ]
   }
   ```
+- **Model validation (planned — BE-31)**: `model` is optional; when supplied, it must belong to the provider's supported model whitelist, otherwise the request returns `400 UNSUPPORTED_MODEL` before any LLM dispatch. If the upstream itself reports an unknown-model or deprecated-model error, the stream surfaces `502 UPSTREAM_AI_ERROR` carrying the provider's message.
+- **Page content cap (planned — BE-31)**: `page_content` is capped at **100 KB (102,400 bytes)** UTF-8; larger values return `422 VALIDATION_ERROR` with `field="page_content"` before any LLM dispatch.
+- **`ephemeral_history` Privacy Mode gate (implemented)**: supplying `ephemeral_history` while Privacy Mode is **off** is rejected with `422 VALIDATION_ERROR` (field `ephemeral_history`) at admission — private context is only accepted when Privacy Mode is enabled.
 - **SSE Stream Output & Strict Execution Order**:
   - Re-read Privacy Mode under the user row lock before admission writes and before every final/partial response write. A request that started private stays ephemeral even if privacy is later disabled. If privacy becomes enabled before admission, skip conversation/user-message creation and rebuild context from private input; if enabled after admission, preserve already committed historical input but skip subsequent assistant/partial writes. Automatic history and post-generation quiz writes also serialize with the settings update through the user lock.
   - *Phase 1 (Pre-Stream Storage)*: In standard mode, the server opens a transient DB transaction, creates the conversation record (if new), and inserts the incoming `user message`. It allocates the ADR-013 sync timestamp and increments the conversation version for the append, then commits and releases the DB connection *before* contacting the upstream LLM. (In Privacy Mode, DB writes are skipped entirely).
@@ -644,7 +692,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
        event: done
        data: {"message_id": "uuid", "finish_reason": "stop", "total_tokens": 4213, "input_tokens": 3120, "output_tokens": 1093, "provider": "gemini", "model": "gemini-1.5-flash", "is_grounded": true, "uncertainty_flag": false, "grounding_notes": "Grounding verified against page context p-14"}
        ```
-       - **Usage metadata**: `total_tokens` remains as today; `input_tokens` and `output_tokens` are added. All three are **null when the provider does not return usage metadata** in its terminal frame (OpenAI requires `stream_options.include_usage`, Anthropic reports usage on the `message_delta` frame, Gemini provides `usageMetadata`); nulls are preserved, never fabricated (existing nullable `total_tokens` behavior is unchanged).
+       - **Usage metadata**: `total_tokens` remains as today; `input_tokens` and `output_tokens` are added. All three are **null when the provider does not return usage metadata** in its terminal frame (OpenAI requires `stream_options.include_usage`, Anthropic reports usage on the `message_delta` frame, Gemini provides `usageMetadata`); nulls are preserved, never fabricated (existing nullable `total_tokens` behavior is unchanged). (Usage fields `input_tokens`/`output_tokens` planned — BE-20; the current implementation emits `total_tokens: null` until provider usage parsing lands.)
        - `finish_reason` comes from the provider terminal frame: OpenAI `stop` / `length`, Claude `end_turn` or `stop_sequence` → `stop` and `max_tokens` / `model_context_window_exceeded` → `length`, Gemini `STOP` → `stop` and `MAX_TOKENS` → `length`.
        - `length` means incomplete output. Keep delivered text, but save it with `uncertainty_flag=true`, `is_grounded=false`, and `grounding_notes="truncated_by_provider: output token limit reached"`; the done event carries the same flags and `finish_reason="length"`. Private responses remain ephemeral. Clients must show that the result is incomplete rather than treating every done event as a complete answer. Never retry generation automatically.
        - A missing or unsupported terminal reason returns `UPSTREAM_AI_ERROR`, with no done event and no final assistant write. Non-streaming quiz/proactive generation requires a normal `stop`; truncated or unterminated output returns `502 UPSTREAM_AI_ERROR` instead of a successful quiz/hint, even if the received text parses as valid JSON.
@@ -652,7 +700,10 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Error, Suspension & Disconnect Handling**:
   - If an upstream error occurs, the stream emits `event: error` and closes immediately. **No `done` event is sent after `error`**.
   - **Mid-stream provider auth errors**: If the provider rejects the stored user key during streaming (401/403-class upstream response), the stream emits `event: error` with code `403 UPSTREAM_KEY_INVALID` — a distinct code from `UPSTREAM_AI_ERROR` so the client can route the user to key management instead of showing a generic AI failure. The stream closes without `done`; the key is not auto-deleted.
-  - **Upstream quota & timeout**: Provider quota/credit exhaustion is caught by the adapter error mappers and surfaces as `502 UPSTREAM_QUOTA_EXCEEDED` — distinct from ReadHead's server-level `429 RATE_LIMIT_EXCEEDED` limiter (ISSUE-005); a provider that takes too long to begin streaming surfaces `504 UPSTREAM_AI_TIMEOUT` (ISSUE-013). Both close the stream with `event: error` and never emit `done`.
+  - **Upstream quota & timeout**: Provider quota/credit exhaustion is caught by the adapter error mappers and surfaces as `502 UPSTREAM_QUOTA_EXCEEDED` — distinct from ReadHead's server-level `429 RATE_LIMIT_EXCEEDED` limiter (ISSUE-005). This mapping includes a provider-side `429` returned **mid-stream**: the upstream rate/quota rejection maps onto the existing `502 UPSTREAM_QUOTA_EXCEEDED` — **no new error code is introduced** for provider 429s; a provider that takes too long to begin streaming surfaces `504 UPSTREAM_AI_TIMEOUT` (ISSUE-013). Both close the stream with `event: error` and never emit `done`.
+  - **Admission limits & rate limiting**: stream admission consumes the shared **AI bucket** (`AI_REQUESTS_PER_MINUTE`, 30/min default); exceeding it returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`. Concurrency is separately capped at **2 active streams per user**: a third concurrent admission returns `429 STREAM_CONCURRENCY_EXCEEDED` with a **`Retry-After` header** (value `30`, the slot lease TTL in seconds) indicating when a slot is expected to free up — the client must stop one of its active streams (or wait out the header) rather than hot-looping retries.
+  - **Heartbeat comments (implemented)**: while the provider is silent the stream emits a standard SSE comment frame (`: hb`) every 8 seconds, so parsers ignore it but proxies/load balancers see traffic and do not close an idle-looking connection (deployment.md §6). A provider stall beyond ~45 seconds still ends the stream with `504 UPSTREAM_AI_TIMEOUT`; total generation remains bounded at 180 seconds.
+  - **API key deleted mid-stream**: deleting the provider key (`DELETE /api-keys/{provider}`, §4.3) does **not** terminate an already-admitted stream — authorization happens once at admission. The running stream continues to completion; only subsequent stream requests for that provider fail with `400 NO_ACTIVE_API_KEY`.
   - **In-Flight Cancellation**: Async generator inspects Redis key `revoked_users:{user_id}` on each token iteration. If user is banned/deleted mid-stream, stream terminates with `event: error` (`USER_SUSPENDED`); a `revoked_sessions:{sid}` marker from logout terminates that session stream with `UNAUTHORIZED`. Checks run between tokens in normal Redis operation. These explicit revocation markers are the ONLY mid-stream cancellation triggers: an access token merely expiring, or a failed revocation check, never cuts a running stream.
     - Suspension/ban also marks every revoked auth session. Reactivation clears only the user marker, preserving the per-session markers so old streams cannot resume. Check revocation again after the upstream ends, before emitting citations/persisting/done. A new login uses a new session and is unaffected by old session markers.
   - **Redis Downtime mid-stream**: If Redis becomes unreachable during streaming, the generator logs a warning, skips in-flight cancellation checks, and delivers the stream to completion.
@@ -665,7 +716,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 5.3 POST `/api/v1/ai/proactive-suggest` (Feature G)
 - **Description**: Generates an unobtrusive proactive hint when a user slows down or rereads a complex section.
 - **Completion validation**: A normal provider `stop` is necessary but not sufficient. Empty or whitespace-only text returns `502 UPSTREAM_AI_ERROR`; it must not become `has_suggestion=true` with an empty hint. Quiz generation shares the same completion boundary. No automatic retry is submitted.
-- **Dedup TTL cache (ISSUE-043 resolution, ADR-017)**: Before dispatching any LLM call, the endpoint consults a Redis TTL cache keyed `(user_id, paragraph_hash)` (SHA-256 of the normalized paragraph text). Behavior:
+- **Dedup TTL cache (ISSUE-043 resolution, ADR-017) (planned — BE-23)**: Before dispatching any LLM call, the endpoint consults a Redis TTL cache keyed `(user_id, paragraph_hash)` (SHA-256 of the normalized paragraph text). Behavior:
   - **Cache hit** (same user re-suggests the same paragraph within the TTL) → returns `{"has_suggestion": false}` immediately **without calling the LLM**, regardless of `dwell_time_seconds`.
   - On a cache miss the request proceeds normally and the key is written with a **TTL of 300 seconds (5 minutes)** after a completed generation. Keys are written only for suggestions the provider actually produced (upstream errors write nothing).
   - The cache lives **only in Redis** — it is never persisted to PostgreSQL, is not part of `/sync`, requires no schema migration, and disappears harmlessly on Redis outage (degraded mode simply skips dedup and the endpoint behaves as before).
@@ -679,6 +730,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "bypass_protection": false
   }
   ```
+- **Dwell-time bound (planned — BE-31)**: `dwell_time_seconds` is bounded above at **3600** seconds; larger values return `422 VALIDATION_ERROR` with `field="dwell_time_seconds"` before any LLM dispatch. The currently enforced schema bound is **86,400** (24h); tightening to 3,600 is planned — BE-31.
 - **Response**: `200 OK`
   ```json
   {
@@ -699,11 +751,14 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - **Daily cap**: insight enrichment is capped at **2 per day per domain** (configurable; Redis counter with 24h TTL). When the cap is reached, `insight` is omitted but the ordinary hint still functions per the existing dedup rules.
   - **Dismissal memory**: If the user dismisses this insight-type suggestion, a Redis TTL cache (24h) suppresses further insight enrichment for that (user, domain) — separate from the 5-minute paragraph dedup cache, which continues to govern the plain hint.
   - **Privacy Mode**: no new signals are recorded and the aggregate reads only previously stored rows; without consent or with insufficient data the field is simply absent.
+- **Blacklisted domain**: a `page_url` whose host matches the user's domain blacklist returns `400 DOMAIN_BLOCKED_BY_PRIVACY` before any LLM dispatch — the same non-bypassable domain-level control as §5.1.
+- **Rate bucket**: shares the **AI bucket** (`AI_REQUESTS_PER_MINUTE`, 30/min default) with `/ai/stream` and quiz generate; exceeding it returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
+- **Error codes**: `400 DOMAIN_BLOCKED_BY_PRIVACY` (blacklisted domain), `422 VALIDATION_ERROR` (malformed body; the `dwell_time_seconds` upper bound is planned — BE-31), `502 UPSTREAM_AI_ERROR` / `502 UPSTREAM_QUOTA_EXCEEDED` (upstream faults; a provider-side 429 maps onto `UPSTREAM_QUOTA_EXCEEDED`, no new code), `429 RATE_LIMIT_EXCEEDED` (AI bucket, `Retry-After`).
 
 ### 5.4 POST `/api/v1/ai/feedback` (BR-15 — Evaluation & User Feedback)
 - **Description**: Submit a helpful/unhelpful rating or inaccuracy report for an AI response.
 - **Privacy Notice**: Feedback is voluntary diagnostic telemetry explicitly shared with system administrators to tune model prompts and report upstream bugs.
-- **Rate limit**: Covered by the **general API bucket** (`API_REQUESTS_PER_MINUTE`, 120/min per identity) — feedback performs no generation, so it is not counted against the AI bucket.
+- **Rate limit**: covered by the **AI bucket** (`AI_REQUESTS_PER_MINUTE`, 30/min per identity) — every `/api/v1/ai/*` path, feedback included, is grouped into the "ai" rate bucket by the operational middleware.
 - **Validation**: `rating` must be `helpful` | `unhelpful` and `report_reason` (when supplied) must be `inaccurate` | `hallucination` | `harmful` | `other`; any other value returns `422 VALIDATION_ERROR` with the offending field attributed.
 - **Privacy Mode note**: Private-mode messages are ephemeral (never persisted), so a feedback POST referencing an ephemeral message cannot satisfy the `ai_feedback.message_id` FK. The endpoint re-checks persistence state and returns `404 MESSAGE_NOT_FOUND` rather than attempting the write — the client should not offer feedback UI for private-mode responses.
 - **Anti-enumeration**: A message belonging to another user and a non-existent message both return `404 MESSAGE_NOT_FOUND` (never `403 FORBIDDEN_RESOURCE`) — ownership failures are indistinguishable from absence.
@@ -741,6 +796,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - **Error Conditions**:
+  - `404 CONVERSATION_NOT_FOUND`: conversation unknown, foreign-owned, or **soft-deleted (tombstoned)** — a tombstone can never be rebound, and a tombstoned conversation is indistinguishable from a non-existent one (anti-enumeration). Only non-tombstoned conversations surface elsewhere (§7.1).
   - `409 CONVERSATION_BUSY`: Conversation is currently in-flight streaming tokens in another tab.
   - `503 SERVICE_DEGRADED`: Redis coordination is unavailable; bind cannot safely check the active stream guard.
   - `400 TAB_CONTEXT_MISMATCH`: If conversation has an existing `page_url` and it does not match inbound `page_url` (except when `page_url` was cleared to `NULL`).
@@ -777,14 +833,20 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - **Error codes**: `422 UNREPRESENTATIVE_SOURCE` when the source text is too short or otherwise insufficient to ground a representative quiz (minimum 20 whitespace-delimited source words; BE-12, `FR-CMP-04`) — the backend never hallucinates questions from an unrepresentative source (error-codes §2.6).
+- **Repeated generation (no dedup)**: generating another quiz for the same page — even twice in a row with identical `page_text` — is **explicitly allowed**. There is no dedup or cooldown on this endpoint: every successful call creates its own independent quiz record/attempt, and existing unsubmitted quizzes are neither reused nor invalidated. Whether to offer "regenerate" to the user is a client-side choice. (This is distinct from the proactive-suggest paragraph dedup cache, §5.3, which exists because proactive calls are machine-triggered.)
+- **Source text cap (planned — BE-31)**: `page_text` is capped at **102,400 bytes** UTF-8 (the same bound as `page_content` in `/ai/stream`); larger values return `422 VALIDATION_ERROR` with `field="page_text"` before any LLM dispatch.
 
 ### 6.2 POST `/api/v1/quiz/{quiz_id}/submit`
 - **Answer types**: Option indices must be JSON integers. Booleans, numeric strings and floating-point values return `422 VALIDATION_ERROR` before an attempt is graded. Generated question IDs and correct-option indices are also validated without numeric coercion.
 - **Description**: Submit user's selected answers for grading and receive explanations.
 - **Idempotency Guard**: Once submitted and graded, subsequent submissions for the same quiz attempt return `400 QUIZ_ALREADY_SUBMITTED` with message `"Quiz has already been submitted and graded"`. **Submitted quizzes cannot be retaken** — there is no reset or re-attempt endpoint; the user generates a new quiz instead.
 - **Existence & expiry**: A quiz that does not exist, belongs to another user, was soft-deleted (tombstoned by account cleanup), or was a Privacy-Mode ephemeral quiz whose Redis entry has expired (30-minute TTL) returns `404 QUIZ_NOT_FOUND` — expiry is indistinguishable from absence and no data is reconstructed.
+- **Redis outage during ephemeral submit (implemented)**: submitting a Privacy-Mode ephemeral quiz while Redis is unreachable cannot read the ephemeral entry at all; the endpoint returns `503 SERVICE_DEGRADED` instead of `404 QUIZ_NOT_FOUND` — a live-Redis `404` means the entry genuinely expired, while a Redis outage is an infrastructure degradation the client may retry.
 - **Auth**: Required
 - **Request Body**: `{"answers": {"1": 1, "2": 0, "3": 2}}`
+- **Answer-set validation (`422 INVALID_ANSWER_SET`)**: the submitted answer set must map **exactly** the generated questions — one option index per `question_id`. Submitting **missing answers**, **extra answers**, or a `question_id` that does not belong to this quiz returns `422 INVALID_ANSWER_SET` with `field="answers"` before any grading and **without consuming the single graded attempt** (the quiz stays submittable). Answer-value type/range violations (non-integer, out of 0..3) remain `422 VALIDATION_ERROR` per the answer-types rule above.
+- **Check order**: when a quiz is already submitted **and** the answer set is invalid, the endpoint returns `400 QUIZ_ALREADY_SUBMITTED` — the already-submitted guard is evaluated before answer-set validation.
+- **Error codes**: `422 INVALID_ANSWER_SET` (answer set mismatch — see above; planned — BE-32, the current implementation returns `422 VALIDATION_ERROR`), `422 VALIDATION_ERROR` (answer value type/range), `400 QUIZ_ALREADY_SUBMITTED`, `404 QUIZ_NOT_FOUND`, `503 SERVICE_DEGRADED` (ephemeral submit during a Redis outage, implemented).
 - **Response**: `200 OK`
   ```json
   {
@@ -809,7 +871,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Auth**: Required
 - **Rate bucket**: Covered by the **general API bucket** (`API_REQUESTS_PER_MINUTE`, 120/min per identity) — NOT the AI/quiz generation bucket (`AI_REQUESTS_PER_MINUTE`), since it performs no generation.
 - **Query Params**:
-  - `page` (default 1), `page_size` (default 20)
+  - `page` (default 1), `page_size` (default 50; global pagination rules — see the header of this document, bounds 1–100, out-of-range page returns 200 with an empty array)
   - `from`, `to` — `YYYY-MM-DD` UTC date bounds on `created_at`, max range 366 days; out-of-range returns `422 VALIDATION_ERROR`
   - `domain` — optional host/URL filter (same IDNA normalization as the domain blacklist)
   - `status` — `submitted` | `unsubmitted` | `all` (default `all`); unsubmitted quizzes are generated-but-never-graded records
@@ -897,7 +959,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 7.1 GET `/api/v1/conversations`
 - **Description**: List user's reading chat conversations. Soft-deleted rows (tombstones) are **excluded**: the list filters `is_deleted = FALSE`, so tombstoned conversations never appear in the response. Tombstones surface only through `POST /sync/pull` (§8.1).
 - **Auth**: Required
-- **Query Params**: `page=1&page_size=20&search=keyword`
+- **Query Params**: `page=1&page_size=20&search=keyword` (global pagination rules — see the header of this document; §7.1 default `page_size` is **20**)
 - **Response**: `200 OK` — each item is a `ConversationSummary`:
   ```json
   {
@@ -907,29 +969,35 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
           "id": "c8a417df-1b4e-4b6e-a2b1-8b9f12345678",
           "title": "Quantum Computing Notes",
           "page_url": "https://example.com/quantum",
+          "page_title": "Intro to Quantum",
+          "reading_session_id": "d2b528ef-2c5f-4c7f-b3c2-9c0f23456789",
+          "version": 3,
+          "is_deleted": false,
           "created_at": "2026-11-21T00:00:00Z",
-          "updated_at": "2026-11-21T00:02:00Z",
-          "message_count": 6
+          "updated_at": "2026-11-21T00:02:00Z"
         }
       ],
-      "total": 15
+      "total": 15,
+      "page": 1,
+      "page_size": 50,
+      "total_pages": 1
     }
   }
   ```
-- **`ConversationSummary` shape**: `id`, `title`, `page_url`, `created_at`, `updated_at`, and optional `message_count` (server-derived; may be omitted by lightweight list paths). The sync-only fields `version` and `is_deleted` deliberately do **not** appear in this list shape — `is_deleted` is implied `false` because tombstones are filtered out.
+- **`ConversationSummary` shape**: `id`, `title`, `page_url`, `page_title`, `reading_session_id`, `version`, `is_deleted`, `created_at`, `updated_at`. There is no `message_count` field. `is_deleted` is always `false` in this list because tombstones are filtered out; `version` is the optimistic-lock version surfaced for sync awareness.
 
 ### 7.2 GET `/api/v1/conversations/{id}/messages`
 - **Description**: Get message history for a specific conversation. Returns `404 CONVERSATION_NOT_FOUND` if parent conversation is soft-deleted.
 - **Auth**: Required
-- **Query Params**: `page=1&page_size=50&order=asc`
+- **Query Params**: `page=1&page_size=50&order=asc` (global pagination rules — see the header of this document)
 - **Response**: `200 OK` `{"data": {"items": [...], "total": 12, "page": 1, "page_size": 50, "total_pages": 1}}`
 
 ### 7.3 DELETE `/api/v1/conversations/{id}`
 - **Description**: Soft delete a specific conversation session (`FR-HIS-04`). Sets `conversations.is_deleted = TRUE`, increments `version`, stamps `updated_at` through ADR-013, and generates a sync tombstone (retained for 30 days before permanent purging). Messages are automatically hidden.
-- **Delete-while-streaming**: If the conversation currently holds an active stream lease (tokens are being streamed in any tab), the delete is rejected with `409 CONVERSATION_BUSY`. The client must stop the active stream first (or await its completion) and retry the delete; no tombstone is written by the rejected request.
+- **Delete-while-streaming**: If the conversation currently holds an active stream lease (tokens are being streamed in any tab), the delete is rejected with `409 CONVERSATION_BUSY`. The client must stop the active stream first (or await its completion) and retry the delete; no tombstone is written by the rejected request. (planned — BE-26; the current implementation does not yet enforce this)
 - **Auth**: Required
 - **Response**: `204 No Content`
-- **Error codes**: `404 CONVERSATION_NOT_FOUND` (unknown ID, foreign owner or already tombstoned), `409 CONVERSATION_BUSY` (active stream lease).
+- **Error codes**: `404 CONVERSATION_NOT_FOUND` (unknown ID, foreign owner or already tombstoned), `409 CONVERSATION_BUSY` (active stream lease; planned — BE-26).
 
 ### 7.3a DELETE `/api/v1/conversations` (Bulk Delete — FR-HIS-05)
 - **Description**: Tombstone **all** non-deleted conversations of the authenticated user in one call (FR-HIS-05). Every conversation receives the soft-delete treatment of §7.3: `is_deleted = TRUE`, `version = version + 1`, `updated_at` stamped through ADR-013, one sync tombstone per row (retained 30 days). Tombstones appear in `POST /sync/pull` exactly like per-item deletions, so other devices remove them through the normal sync path. Messages are automatically hidden.
@@ -946,6 +1014,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - `deleted_count` — conversations tombstoned by this call; `skipped_streaming` — conversations left untouched because an active stream lease existed (may be `0`).
+- **Status**: planned — BE-26; not yet implemented (see `implementation-status.md`).
 
 ### 7.3b PATCH `/api/v1/conversations/{id}` (Rename)
 - **Description**: Update a conversation's title. Sets `title`, increments `version`, stamps `updated_at` through ADR-013, and generates a sync `update` event so other devices receive the new title via `POST /sync/pull` (§8.1).
@@ -959,10 +1028,12 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
 - **Response**: `200 OK` — updated `ConversationSummary` (§7.1 shape) with the new `title` and `updated_at`.
 - **Error codes**: `404 CONVERSATION_NOT_FOUND` (unknown ID, foreign owner or tombstoned), `422 VALIDATION_ERROR` (missing/empty/oversized title beyond `VARCHAR(255)`).
+- **Status**: planned — BE-26; not yet implemented (see `implementation-status.md`).
 
 ### 7.4 POST `/api/v1/reading/history`
 - **Description**: Record a read article with dwell time and optional cached summary.
 - **URL bound**: `page_url` accepts at most **8,192 characters** (`PageSource.page_url`, `app/schemas/common.py`; schema §2.8 + ISSUE-034) — longer values return `422 VALIDATION_ERROR`.
+- **Field bounds**: `page_title` accepts at most **500 characters**; `reading_time_seconds` is bounded **0–86,400**; `cached_summary` accepts at most **100,000 characters** — violations return `422 VALIDATION_ERROR` with the offending field attributed.
 - **Auth**: Required
 - **Request Body**:
   ```json
@@ -985,7 +1056,12 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 7.5 GET `/api/v1/reading/history`
 - **Description**: List browsing and reading history with pagination and search.
 - **Auth**: Required
-- **Query Params**: `page=1&page_size=20&search=keyword`
+- **Query Params**: `page=1&page_size=20&search=keyword` (global pagination rules — see the header of this document; §7.5 default `page_size` is **20**)
+- **Optional filters (planned — BE-28)**:
+  - `from`, `to` — optional `YYYY-MM-DD` UTC date bounds on `visited_at`, max range 366 days; out-of-range returns `422 VALIDATION_ERROR`.
+  - `domain` — optional host/URL filter, host-normalized the same way as the domain blacklist (IDNA, root-dot strip).
+  - Both filters compose with `search` under AND semantics (same pattern as the quiz history filters, §6.3). Query-only — no schema migration.
+- **Status**: the `from`/`to`/`domain` filters described above are planned — BE-28; not yet implemented (see `implementation-status.md`).
 - **Response**: `200 OK` `{"data": {"items": [...], "total": 35, "page": 1, "page_size": 20, "total_pages": 2}}`
 
 ### 7.6 DELETE `/api/v1/reading/history`
@@ -1004,7 +1080,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 7.7 POST `/api/v1/reading/highlights`
 - **Description**: Save selected text passage and optional personal note.
 - **URL bound**: `page_url` accepts at most **8,192 characters** (`PageSource.page_url`, `app/schemas/common.py`; schema §2.8 + ISSUE-034) — longer values return `422 VALIDATION_ERROR`.
-- **Per-page limit**: A page may hold at most **200 highlights**. When the count of non-deleted highlights for the same `page_url` already reaches 200, the request returns `422 VALIDATION_ERROR` with `field="page_url"` (the existing count is reported in the error detail). No new error code is introduced. Duplicated highlight text on a page is **allowed** — no dedup is applied.
+- **Per-page limit**: A page may hold at most **200 highlights**. When the count of non-deleted highlights for the same `page_url` already reaches 200, the request returns `422 VALIDATION_ERROR` with `field="page_url"` (the existing count is reported in the error detail). No new error code is introduced. Duplicated highlight text on a page is **allowed** — no dedup is applied. (planned — BE-26; the current implementation does not yet enforce this)
 - **Auth**: Required
 - **Request Body**:
   ```json
@@ -1033,7 +1109,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 7.8 GET `/api/v1/reading/highlights`
 - **Description**: List saved highlights with pagination and optional URL filter.
 - **Auth**: Required
-- **Query Params**: `page=1&page_size=20&page_url=https://example.com/article`
+- **Query Params**: `page=1&page_size=20&page_url=https://example.com/article` (global pagination rules — see the header of this document; §7.8 default `page_size` is **20**)
 - **Response**: `200 OK`
   ```json
   {
@@ -1086,6 +1162,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - **Error codes**: `404 HIGHLIGHT_NOT_FOUND` (unknown ID, foreign owner or tombstoned), `422 VALIDATION_ERROR` (invalid `color` value outside the supported set, oversized `user_note`, or no mutable field supplied).
+- **Status**: planned — BE-26; not yet implemented (see `implementation-status.md`).
 
 ### 7.10 GET `/api/v1/reading/history/stats` (Reading Statistics)
 - **Description**: On-the-fly aggregate of the user's reading history for a bounded date range — no dedicated stats table, no sync entity. Computed from `reading_history` rows only (Privacy-Mode rows do not exist by definition). Covered by the **general API bucket** (`API_REQUESTS_PER_MINUTE`).
@@ -1117,6 +1194,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - `recent` is a short list of the latest `HistoryItem` rows within the range (bounded, e.g. 10 items).
   - Deleting history (`DELETE /reading/history`, §7.6) immediately removes the underlying rows, so aggregates reset on the next call — there is no cached snapshot to invalidate.
 - **Error codes**: `422 VALIDATION_ERROR` (missing/bad dates or range over 366 days).
+- **Status**: planned — BE-24; not yet implemented (see `implementation-status.md`).
 
 ---
 
@@ -1127,6 +1205,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 8.1 POST `/api/v1/sync/pull`
 - **Description**: Pull latest user-owned state changes and tombstones for conversations, highlights and settings. Messages are loaded separately. One opaque `cursor` and one `next_cursor` cover all three entity types; there are no per-entity cursor fields.
 - **Pagination**: `limit` (1–100, default 100) applies to the combined rows ordered by `(updated_at ASC, entity_type ASC, id ASC)`; type values are `conversation`, `highlight`, `settings`. Group returned rows into the response fields after pagination. `updated_settings` is an object or `null`; absent entity groups are empty arrays/null. Fetch one extra row for `has_more`.
+- **Cursor tenant binding**: cursors are issued per authenticated user and carry a tenant binding. A cursor created by **another user** (or reused after an account switch) is invalid for this caller: the server returns `400 INVALID_SYNC_CURSOR`. The tenant check runs before any content lookup, so a crafted or stolen cursor can never leak another user's rows or metadata — the failure is indistinguishable from a malformed cursor.
 - **Cursor contract**: Base64url JSON, `v: 1`. A `position` cursor contains `kind`, `t`, `entity_type`, UUID `id`, and `anchor`; resume strictly after the tuple. A `checkpoint` contains `kind`, `t`, `anchor` and resumes at `updated_at > t`. Clients treat the whole string as opaque. Malformed/unsupported fields return `400 INVALID_SYNC_CURSOR`; `null` starts a full pull. Position example before encoding:
   ```json
   {
@@ -1207,6 +1286,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 
 ### 8.2 POST `/api/v1/sync/push`
 - Invalid mutation schemas (including unknown `entity_type`/`action`, invalid UUID/version or non-object payload) and invalid mutable entity fields return `400 INVALID_SYNC_MUTATION`. All mutations in the batch roll back. Invalid outer request envelopes (missing/null/non-list/empty/oversized `mutations`) retain `422 VALIDATION_ERROR`; only errors within an indexed list element become mutation errors. Malformed JSON, including invalid JSON encoding, retains `400 INVALID_JSON`.
+- **`create` mutations require NO `base_version`** (implemented): a `create` has no prior version to match, so `base_version` is **not required** — in fact it must be **omitted** for the `create` action (carrying it is `422 VALIDATION_ERROR`); the server assigns the initial version (`version = 1`). `update` and `delete` mutations still require `base_version` for the optimistic lock (missing → `422 VALIDATION_ERROR`).
 - **Description**: Push local batch changes. Returns `409 SYNC_CONFLICT` if optimistic lock versions do not match.
 - **Auth**: Required
 - **Request Body**:
@@ -1226,11 +1306,21 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Response**: `200 OK` or `409 Conflict` (contains server version and conflict details).
 - **Batch 409 semantics — ALL-OR-NOTHING (ISSUE-036)**: If **any** mutation in the batch hits a `409 SYNC_CONFLICT`, the entire batch is rolled back — no mutation from that request is applied, not even the non-conflicting ones. The single `409` response carries the first conflicting record (entity type, `entity_id`, client `base_version`, current server `version` and server row state) so the client can resolve and re-submit. Clients should not assume partial application.
 - **Tombstone vs stale push**: Pushing an `update` with a stale `base_version` against a row that has meanwhile been **tombstoned** returns `409 SYNC_CONFLICT` whose conflicting record includes `server_record.is_deleted = true` — the client must treat the entity as deleted remotely and drop or recreate its local copy (never resurrect it silently, per ADR-013).
-- **Duplicate `create` push**: Pushing a `create` whose `entity_id` already exists on the server (including a tombstoned row) returns `409 SYNC_CONFLICT` — the backend does **not** silently upsert by unique key. The client must pull (§8.1) to fetch the authoritative row/state before re-submitting.
+- **Duplicate `create` push**: Pushing a `create` whose `entity_id` already exists on the server (including a tombstoned row) returns `409 SYNC_CONFLICT` — the backend does **not** silently upsert by unique key. The conflict payload carries the existing row under `server_record` (including its `id` and `version`) plus the client's `client_version`; explicit `entity_type`/`entity_id` fields are not emitted (entity attribution planned). The client must pull (§8.1) to fetch the authoritative row/state before re-submitting.
+- **`create` field bounds**: `create` payloads are validated against the same per-field bounds as the REST write paths — conversations accept `title` (required, 1–255 chars), `page_url` (≤ 8,192 chars), `page_title` (≤ 500 chars) and `reading_session_id`; highlights accept `page_url` (required), `highlighted_text` (required) plus optional `user_note`/`color`. `settings` rows are provisioned at registration, so a `create` on `settings` is always a duplicate (`409 SYNC_CONFLICT`) or, if no settings row exists, `400 INVALID_SYNC_MUTATION`. Unsupported/unknown payload fields return `400 INVALID_SYNC_MUTATION` and roll back the batch.
+
+### 8.3 Batch & Payload Limits (planned — BE-31)
+- **Mutation count**: a push batch accepts at most **100 mutations**; exceeding it returns `422 VALIDATION_ERROR` before any mutation is applied.
+- **Total payload size**: the serialized batch payload is capped at **256 KB**; exceeding it returns `422 VALIDATION_ERROR`.
+- **Per-mutation field bounds**: mutable entity fields inside each mutation payload are validated against the same per-field bounds as the REST write paths (see `schema.md`); violations return `400 INVALID_SYNC_MUTATION` and roll back the entire batch (§8.2).
+- **Lock contention**: if the ADR-013 user row lock cannot be acquired within the wait budget during push or pull (another operation holds the lock for too long), the request returns `503 SERVICE_DEGRADED` with a `Retry-After` header instead of blocking indefinitely.
+- **Status**: planned — BE-31; not yet implemented (see `implementation-status.md`).
 
 ---
 
 ## 9. Admin Telemetry & Management (`/api/v1/admin` — Role `admin` Only)
+
+**Scope note**: a per-user detail endpoint (`GET /admin/users/{id}`) is **NOT in the MVP scope** — the paginated list with search (§9.2, planned BE-27) plus the status endpoint (§9.3) are sufficient for the admin portal. There is no such route, no contract and no ADR for it; adding one later is a new, explicitly-scoped effort.
 
 ### 9.1 GET `/api/v1/admin/telemetry`
 - **Description**: Aggregated operational metrics and upstream provider distribution. Zero personal user reading content is visible.
@@ -1264,7 +1354,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 9.2 GET `/api/v1/admin/users`
 - **Description**: List user accounts with role and status.
 - **Auth**: Required (Role `admin`)
-- **Query Params**: `page=1&page_size=50&status=active`
+- **Query Params**: `page=1&page_size=50&status=active` (global pagination rules — see the header of this document)
 - **Search (planned — BE-27)**: additional optional `search` parameter — case-insensitive partial match (`ILIKE`) over `email` and `full_name`. The search value has SQL wildcards (`%`, `_`, `\`) escaped before binding, so literal user input is matched verbatim (no LIKE injection). It composes freely with `status` (AND semantics) and participates in the same pagination counters.
 - **Response**: `200 OK`
   ```json
@@ -1294,6 +1384,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - **Ban / Suspend**: Sets PostgreSQL `users.status = status` and matching `is_active`, revokes all user auth sessions and active refresh tokens in DB (`security` reason), cleans their session-indexed grace caches, and sets Redis marker `revoked_users:{user_id} = status` (TTL = 3600s) for immediate session invalidation.
   - **Reactivate (`active`)**: Sets `users.status = 'active'`, `is_active = TRUE`, and deletes `revoked_users:{user_id}` from Redis. Existing revoked sessions remain revoked; sign in again.
   - **Redis outage**: Publishing `revoked_users:{user_id}` / `revoked_sessions:{sid}` is best-effort — during a Redis outage the markers may be absent, but DB user/session revocation stays authoritative for every new request, and in-flight streams skip Redis cancellation checks per ADR-010 (auth-flow §2.5).
+  - **Admin targeted by another admin**: an administrator suspended/banned by another administrator is treated **exactly like any ordinary user** — there is no admin exemption. DB session/refresh-token revocation is authoritative, the `revoked_users:{user_id}` marker and the sticky per-session markers are published under the ISSUE-024 ordering discipline, and the banned admin's **in-flight streams terminate** through the §5.2 revocation-check mechanism (`event: error` with `USER_SUSPENDED`). Self-targeting remains blocked by `400 CANNOT_MODIFY_SELF_STATUS`; the last-admin rule (planned — BE-27) still guarantees another active admin exists to perform the action.
   - **Audit (planned — BE-27)**: every accepted status change writes one `admin_audit_logs` row (`actor_user_id` = calling admin, `target_user_id`, `action` = `user_status_changed`, `details` = `{old_status, new_status}`) — see §9.6.
 - **Auth**: Required (Role `admin`)
 - **Request Body**: `{"status": "suspended"}` // "active" | "suspended" | "banned"
@@ -1312,7 +1403,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Description**: Retrieve user satisfaction logs and categorized problem reports (BR-15).
 - **Privacy Guardrail**: Feedback is voluntary diagnostic telemetry explicitly shared by users. The `comment` string passes through automatic heuristic PII redaction before presentation to protect inadvertent user pastes.
 - **Auth**: Required (Role `admin`)
-- **Query Params**: `page=1&page_size=50`
+- **Query Params**: `page=1&page_size=50` (global pagination rules — see the header of this document)
 - **Response**: `200 OK`
   ```json
   {
@@ -1336,8 +1427,9 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
 
 ### 9.5 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19)
-- **Description**: Lets an administrator trigger the same password-reset email a user would receive from "forgot password", backing the admin portal's reset-password-link button. The link/token mechanics, TTL (60 minutes) and revocation semantics are identical to `POST /auth/forgot-password` (§2.7.3): the user sets the new password themselves via `POST /auth/reset-password`; admins never set or view passwords.
+- **Description**: Lets an administrator trigger the same password-reset email a user would receive from "forgot password", backing the admin portal's reset-password-link button. The link/token mechanics, TTL (30 minutes, ADR-021) and revocation semantics are identical to `POST /auth/forgot-password` (§2.7.3): the user sets the new password themselves via `POST /auth/reset-password`; admins never set or view passwords.
 - **Anti-abuse**: Response is neutral regardless of the target's existence/state (same anti-enumeration rule). Shares the per-email resend cap (3/hour) and logs the admin actor for audit. Rate-limited by the shared auth bucket plus the per-email cap.
+- **OAuth-only accounts (planned — BE-29)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email instead informs the user that the account signs in via a social provider and provides a link that lets them set a password for the first time (dual-auth); no reset token is issued against a nonexistent credential.
 - **Privacy guard**: No per-user usage or reading data is revealed by this endpoint.
 - **Audit (planned — BE-27)**: when implemented, a successful dispatch writes one `admin_audit_logs` row (`actor_user_id`, `target_user_id`, `action = password_reset_link_sent`) alongside the existing log line — see §9.6.
 - **Auth**: Required (Role `admin`)
@@ -1350,7 +1442,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 9.6 GET `/api/v1/admin/audit-logs` (Admin Audit Trail — BE-27, planned)
 - **Description**: Paginated view of administrative actions recorded in `admin_audit_logs` (schema §2.16): who changed which account, when, and what the outcome was. This read-only query surface is the minimum tooling to answer "who banned whom, when" — there is no frontend UI for it in the MVP; operators may query the table directly via `psql`.
 - **Auth**: Required (Role `admin`)
-- **Query Params**: `page=1&page_size=50&action=user_status_changed&target_user_id=uuid`
+- **Query Params**: `page=1&page_size=50&action=user_status_changed&target_user_id=uuid` (global pagination rules — see the header of this document)
   - `action`: optional filter on the action enum (`user_status_changed`, `password_reset_link_sent`, `role_promoted_cli`, ...).
   - `target_user_id`: optional filter for actions against a specific account (CLI actions may have no target).
 - **Response**: `200 OK`
@@ -1403,7 +1495,7 @@ Cross-cutting attack scenarios and the mandated mitigations. Endpoint-specific r
 - Tokens are 256-bit URL-safe CSPRNG values (`secrets.token_urlsafe(32)`); online guessing is infeasible.
 - **Hash-at-rest**: the database stores only the SHA-256 hex digest; a database leak does not yield usable links. The plaintext token exists only inside the emailed link.
 - **Single-use**: consumption sets `used_at` atomically; replayed tokens return `400 VERIFICATION_TOKEN_INVALID` / `400 RESET_TOKEN_INVALID`.
-- **TTL**: verification 24h (`VERIFICATION_TOKEN_TTL_HOURS`), reset 60 minutes (`PASSWORD_RESET_TOKEN_TTL_MINUTES`).
+- **TTL**: verification 24h (`VERIFICATION_TOKEN_TTL_HOURS`), reset 30 minutes (`PASSWORD_RESET_TOKEN_TTL_MINUTES`, per ADR-021).
 - **Constant-time compare**: token lookups use `secrets.compare_digest` on hashes, preventing timing oracles.
 - **Reset revokes everything**: successful password reset revokes all `auth_sessions` (reason `security`), so an attacker with an existing session loses access and a victim regains control by resetting.
 - **No token leakage**: verification/reset links and tokens are never logged (`FR-OPS-03` applies to mail payloads), never echoed in API responses, and links are single-destination (no token in referrer-visible URLs beyond the link itself).

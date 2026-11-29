@@ -3,7 +3,9 @@
 import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncGenerator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
@@ -28,6 +30,10 @@ from app.services.common import owned, settings_for, sync_stamp
 from app.services.privacy_service import enforce
 
 logger = logging.getLogger(__name__)
+
+HEARTBEAT_FRAME = ": hb\n\n"
+HEARTBEAT_INTERVAL = 8
+STALL_LIMIT = 45
 
 
 @dataclass
@@ -83,6 +89,13 @@ async def prepare(principal: Principal, data: AiStreamRequest) -> PreparedStream
                 "Provide source text for this reading task",
             )
         provider_name = data.provider or settings.default_provider
+        if provider_name is None:
+            # default_provider was reset to NULL after its key was deleted (§4.3).
+            raise AppException(
+                400,
+                "NO_ACTIVE_API_KEY",
+                "Configure an active key for the selected provider",
+            )
         model = data.model or (
             settings.default_model
             if provider_name == settings.default_provider
@@ -269,12 +282,17 @@ async def generate(
     persisted = False
     size = 0
     upstream = prepared.provider.generate_stream(prepared.messages, prepared.model)
+    stream = bounded_tokens(upstream)
     try:
         await redis.metric(prepared.provider_name)
         yield event(
             "start", dict(conversation_id=prepared.cid, message_id=prepared.mid)
         )
-        async for token in bounded_tokens(upstream):
+        async for kind, token in stream:
+            if kind == "hb":
+                # SSE comment frame: ignored by event parsers, keeps proxies open.
+                yield HEARTBEAT_FRAME
+                continue
             await check_stream_revocation(principal)
             validate_postgres_text(token)
             size += len(token)
@@ -365,18 +383,24 @@ async def generate(
         await redis.metric("errors")
         logger.warning("stream_generation_failed")
         # SDKs can expose transport errors directly while consuming response bytes.
-        yield event("error", provider_error(exc).payload())
+        # Mid-stream auth failures surface as 403 UPSTREAM_KEY_INVALID (§5.2).
+        yield event("error", provider_error(exc, midstream=True).payload())
     finally:
         try:
-            await shielded_cleanup(upstream.aclose)
+            # Close the pacing generator first so a pending token read is
+            # cancelled through its own abandon path before upstream closure.
+            await shielded_cleanup(stream.aclose)
         finally:
             try:
-                await shielded_cleanup(prepared.lease.close)
+                await shielded_cleanup(upstream.aclose)
             finally:
-                prepared.provider.key = ""
-                prepared.messages.clear()
-                prepared.sources.clear()
-                chunks.clear()
+                try:
+                    await shielded_cleanup(prepared.lease.close)
+                finally:
+                    prepared.provider.key = ""
+                    prepared.messages.clear()
+                    prepared.sources.clear()
+                    chunks.clear()
 
 
 async def complete_source(
@@ -386,8 +410,16 @@ async def complete_source(
     async with transaction() as db:
         settings = await settings_for(db, principal.user_id)
         enforce(settings, url, text, bypass)
-        key = await active_key(db, principal.user_id, settings.default_provider)
-        provider = ProviderFactory.create(settings.default_provider, key)
+        provider_name = settings.default_provider
+        if provider_name is None:
+            # default_provider was reset to NULL after its key was deleted (§4.3).
+            raise AppException(
+                400,
+                "NO_ACTIVE_API_KEY",
+                "Configure an active key for the selected provider",
+            )
+        key = await active_key(db, principal.user_id, provider_name)
+        provider = ProviderFactory.create(provider_name, key)
         model = settings.default_model
         messages, _ = build_messages(
             "chat",
@@ -398,7 +430,7 @@ async def complete_source(
             settings.target_language,
             settings.explanation_level,
         )
-    await redis.metric(settings.default_provider)
+    await redis.metric(provider_name)
     try:
         return await asyncio.wait_for(
             provider.generate_complete(messages, model), timeout=90
@@ -447,19 +479,63 @@ async def proactive(principal: Principal, data: ProactiveSuggestRequest) -> dict
 
 async def bounded_tokens(
     upstream: AsyncGenerator[str, None],
-) -> AsyncGenerator[str, None]:
-    """Bound both total generation duration and stalled token reads on Python 3.10+."""
-    import time
+) -> AsyncGenerator[tuple[str, str], None]:
+    """Bound total generation duration and stalled token reads on Python 3.10+.
 
+    While the provider is silent, yield ``("hb", None)`` markers every 8 seconds
+    so the SSE response emits a heartbeat comment and load balancers keep the
+    connection open (deployment.md §6). A provider stall beyond 45 seconds or a
+    total duration beyond 180 seconds still raises ``TimeoutError``. The token
+    read is never cancelled by a heartbeat: only beats are, so a resumed read
+    keeps the same upstream iterator alive.
+    """
     deadline = time.monotonic() + 180
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError()
-        try:
-            token = await asyncio.wait_for(
-                upstream.__anext__(), timeout=min(45, remaining)
+    stalled = 0.0
+    reader: asyncio.Future | None = None
+
+    async def abandon() -> None:
+        """Cancel a pending token read and let provider cleanup finish."""
+        nonlocal reader
+        if reader is not None:
+            pending = reader
+            if not pending.done():
+                pending.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                # anyio cancellation is sticky: only a shielded scope may await
+                # here after the enclosing task was already cancelled.
+                await shielded_cleanup(lambda: pending)
+        reader = None
+
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                await abandon()
+                raise TimeoutError()
+            if reader is None:
+                reader = asyncio.ensure_future(upstream.__anext__())
+            beat = asyncio.ensure_future(
+                asyncio.sleep(min(HEARTBEAT_INTERVAL, remaining))
             )
-        except StopAsyncIteration:
-            return
-        yield token
+            try:
+                await asyncio.wait({reader, beat}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                beat.cancel()
+                with suppress(asyncio.CancelledError):
+                    await beat
+            if beat.done() and not reader.done():
+                stalled += HEARTBEAT_INTERVAL
+                if stalled >= STALL_LIMIT:
+                    await abandon()
+                    raise TimeoutError()
+                yield "hb", ""
+                continue
+            try:
+                token = reader.result()
+            except StopAsyncIteration:
+                return
+            reader = None
+            stalled = 0.0
+            yield "token", token
+    finally:
+        await abandon()

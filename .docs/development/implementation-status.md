@@ -1,11 +1,11 @@
 # Backend Implementation Status
 
-Updated: 2026-11-21. Implementation status is separate from test/production readiness.
+Updated: 2026-11-29. Implementation status is separate from test/production readiness.
 
 | Roadmap | Implemented source | Status |
 |---|---|---|
 | BE-01 | `app/main.py`, `app/core/`, `app/routers/health.py` | Implemented; startup/readiness checked |
-| BE-02 | `app/models/`, `alembic/versions/` | 12 tables and both revisions applied locally; Alembic metadata check passed |
+| BE-02 | `app/models/`, `alembic/versions/` | 12 tables and all three applied revisions (0001–0003) locally; Alembic metadata check passed |
 | BE-03–04 | `app/services/auth_service.py`, `app/core/auth.py`, `app/routers/auth.py` | Session/JWT/email checked; typed Google/GitHub verification/linking/error flows pass with synthetic upstream HTTP and real DB; real OAuth pending credentials |
 | BE-05–06 | `app/services/user_service.py`, `app/schemas/user.py` | Profile, deletion and versioned settings implemented; happy path checked |
 | BE-07 | `app/core/security.py`, `app/services/api_key_service.py`, `app/cli/rotate_keys.py` | Real encryption/DB persistence and rejection-safe key replacement pass with synthetic validation HTTP; real provider-key/rotation rollout verification pending |
@@ -24,7 +24,22 @@ Updated: 2026-11-21. Implementation status is separate from test/production read
 | BE-25 | — (planned: `GET /users/me/export` GDPR JSON bundle, attachment delivery, dedicated 5/min rate limit, 50 MB size warning) | Docs complete; NOT implemented |
 | BE-26 | — (planned: `DELETE /conversations` bulk with streaming skip, `PATCH /conversations/{id}`, `PATCH /reading/highlights/{id}`, 200 highlights/page limit, delete-while-stream `409 CONVERSATION_BUSY`, migration `0007`) | Docs complete; NOT implemented |
 | BE-27 | — (planned: `admin_audit_logs` table + `GET /admin/audit-logs` (§9.6), `400 LAST_ADMIN_LOCKOUT`, `GET /admin/users` wildcard-safe `search`, telemetry `error_breakdown` counters, CLI promotion audit row; migration `0008`) | Docs complete; NOT implemented |
+| BE-28 | — (planned: `GET /reading/history` optional `from`/`to`/`domain` query filters — `YYYY-MM-DD` UTC bounds on `visited_at` with max 366-day range, IDNA host normalization, AND-composed with `search`; query-only, no migration) | Docs complete; NOT implemented |
+| BE-29 | — (planned: `PATCH /users/me/password` — constant-time `current_password` verify, registration password rule, revokes ALL sessions except the current one (`security`), `400 NO_PASSWORD_SET` for OAuth-only accounts, one `password_changed` audit row; no new table; ADR-022, auth-flow §2.10) | Docs complete; NOT implemented |
+| BE-30 | — (planned: CLI maintenance jobs in `app/cli/maintenance.py` — purge expired email-verification/reset tokens, `admin_audit_logs` older than 90 days (ADR-020), telemetry minute-buckets older than 31 days; bounded batch deletes, cron runbook in `deployment.md`) | Docs complete; NOT implemented |
+| BE-31 | — (planned: sync batch limits (max 100 mutations / 256 KB, `503 SERVICE_DEGRADED` on user-row-lock contention), per-provider model whitelist `400 UNSUPPORTED_MODEL`, 100 KB `page_content` cap on `/ai/stream`, 102,400-byte `page_text` cap on quiz generate, `dwell_time_seconds` ≤ 3600 on proactive, SSE production topology docs in `deployment.md`; already DONE within this task: the `503 SERVICE_DEGRADED` mapping for Redis-outage ephemeral quiz submit is implemented in `app/services/quiz_service.py`) | Docs complete; remaining items NOT implemented |
+| BE-32 | — (planned: contract mapping alignment — logout cross-session `401 REFRESH_TOKEN_MISMATCH`, settings `409 SETTINGS_VERSION_CONFLICT` + `400 INVALID_PROVIDER_MODEL_PAIR`, quiz submit `422 INVALID_ANSWER_SET`. **Implemented directly on 2026-11-29**: sync push `create` mutations without `base_version` (schemas/sync.py + services/sync_service.py, duplicate-create → `409 SYNC_CONFLICT`), the 8-second SSE heartbeat comments in the stream generator (services/ai_service.py, deployment.md §6) and mid-stream `403 UPSTREAM_KEY_INVALID` mapping + `429 STREAM_CONCURRENCY_EXCEEDED` `Retry-After: 30` (core/ai/errors.py + core/redis.py); migration `0004_nullable_default_provider` for the `DELETE /api-keys/{provider}` default reset) | Docs complete; logout/settings/quiz items NOT implemented |
 | VT-13 | — (docs-only: `.docs/development/performance-test-plan.md`; no code) | Performance test plan added — pending threshold approval (VT-13) |
+
+### Post-audit code alignment (2026-11-29)
+
+Small approved fixes landed outside the roadmap numbering; they are also recorded under BE-32:
+
+- Sync push `create` mutations (base_version omitted, server-assigned initial version, duplicate-create `409 SYNC_CONFLICT`) — `app/schemas/sync.py`, `app/services/sync_service.py`.
+- 8-second SSE heartbeat comments while the provider is silent (`: hb` frame, deployment.md §6 commitment) with unchanged 45s stall / 180s total bounds — `app/services/ai_service.py`.
+- Mid-stream provider auth failures map to `403 UPSTREAM_KEY_INVALID`; validate/pre-flight flows keep `400 KEY_VALIDATION_FAILED` — `app/core/ai/errors.py`.
+- `429 STREAM_CONCURRENCY_EXCEEDED` now carries `Retry-After: 30` — `app/core/redis.py`.
+- `DELETE /api-keys/{provider}` resets a matching `default_provider` to NULL (settings `version` bumped; next stream without an explicit provider returns `400 NO_ACTIVE_API_KEY`) — `app/services/api_key_service.py`, nullable column via migration `0004_nullable_default_provider`.
 
 ## Checks performed
 

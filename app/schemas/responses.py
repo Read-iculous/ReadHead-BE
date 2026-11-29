@@ -81,7 +81,7 @@ class UserSettingResponse(PublicModel):
     """Versioned user configuration."""
 
     id: UUID
-    default_provider: str
+    default_provider: str | None
     default_model: str
     target_language: str
     explanation_level: str

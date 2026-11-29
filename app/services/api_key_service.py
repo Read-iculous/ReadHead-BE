@@ -15,6 +15,7 @@ from app.core.security import decrypt_secret, encrypt_secret, utcnow
 from app.models.api_key import UserApiKey
 from app.schemas.api_key import ApiKeyCreateRequest
 from app.schemas.common import public
+from app.services.common import settings_for, sync_stamp
 
 FIELDS = (
     "id",
@@ -95,7 +96,7 @@ async def store(principal: Principal, data: ApiKeyCreateRequest) -> dict:
 
 
 async def remove(principal: Principal, provider: str) -> None:
-    """Delete only this user's key for a provider."""
+    """Delete only this user's key for a provider and clear a matching default."""
     mutex = redis.Mutex(f"lock:apikey:{principal.user_id}:{provider}")
     await mutex.acquire()
     try:
@@ -110,6 +111,13 @@ async def remove(principal: Principal, provider: str) -> None:
             )
             if result.scalar_one_or_none() is None:
                 raise AppException(404, "API_KEY_NOT_FOUND", "Stored key not found")
+            settings = await settings_for(db, principal.user_id)
+            if settings.default_provider == provider:
+                # Reset under the same user lock discipline as settings PATCH (§4.3).
+                stamp = await sync_stamp(db, principal.user_id)
+                settings.default_provider = None
+                settings.version += 1
+                settings.updated_at = stamp
     finally:
         await mutex.release()
 

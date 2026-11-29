@@ -41,7 +41,7 @@ The system encompasses 12 functional feature groups (Features A through L):
 ### Extended Platform Scope: Web Management Portal (Admin & User)
 - **User Dashboard (`/dashboard/*`)**: View cross-device reading stats, manage saved highlights, export reading notes, manage BYOK keys. Personal AI consumption is available via `GET /users/me/usage` daily/monthly aggregates (docs complete, BE-20; aggregate-only, Privacy-Mode-compatible). Quiz history and per-day score statistics are available via `GET /quiz` and `GET /quiz/stats` (docs complete, BE-22; Privacy-Mode quizzes excluded). Reading statistics and rule-based per-domain comprehension insights are available via `GET /reading/history/stats` and `GET /users/me/reading-insights` (docs complete, BE-24; on-the-fly aggregates, ADR-018). A full GDPR-style JSON data export is available via `GET /users/me/export` (docs complete, BE-25).
 - **Admin Management Portal (`/admin/*`)**:
-  - *User Management*: Paginated user list, account status moderation (Active / Suspended / Banned), role management (`user` / `admin`).
+  - *User Management*: Paginated user list with search and account status moderation (Active / Suspended / Banned) via the API. Role changes (`user` / `admin`) are **CLI-only per ADR-019** — there is no role-change API endpoint in the MVP.
   - *System Telemetry & Health*: Live overview of total requests, upstream AI provider distribution (OpenAI vs Gemini vs Claude), error rates, and user feedback satisfaction score.
   - *Privacy Guarantee*: Admin has zero access to user decrypted API keys, reading text, or private conversation logs.
 
@@ -69,3 +69,12 @@ Operational monitoring in the MVP is deliberately limited to **health probes** (
 - **Performance & Latency**: Real-time token streaming via Server-Sent Events (SSE) with async generator pipelines; non-blocking database queries via `asyncpg`.
 - **Reliability & Data Preservation**: Unsent request drafts preserved locally upon network or provider failure; sync conflict detection preventing silent overwrites.
 - **AI Groundedness & Honesty**: The system explicitly flags when a response relies on external LLM training data rather than the user's active page, and declares uncertainty when evidence is insufficient.
+
+---
+
+## 6. MVP Out-of-Scope Items (added 2026-11-29)
+
+The following are explicitly **OUT OF SCOPE for the MVP**; they have no ADR, no endpoint and no schema support in the MVP:
+
+- **Setting a password for OAuth-only accounts in-app**: an account created via Google/GitHub (NULL `hashed_password`) cannot set an initial password through any application endpoint in the MVP. The only supported path is the **admin-triggered reset link** (`POST /admin/users/{id}/send-reset-link`, BE-19), which emails a password-reset token the user can use to establish a password. Change-password semantics for existing password accounts are covered separately by ADR-022 / auth-flow §2.10 (planned — BE-29); in-app password *setting* for OAuth-only accounts is deferred with BE-29 alignment noted as the future reference point.
+- **Session/device management API**: there is no MVP API to list active sessions/devices or revoke individual devices (no `GET /sessions`, no per-device revoke endpoint, no ADR). This is a **post-MVP roadmap** item. A user who lost a device uses **forgot-password** as the single supported path: a successful password reset revokes every session with reason `security` (auth-flow §2.5/§2.8), which is the only all-device revocation mechanism available to end users in the MVP.

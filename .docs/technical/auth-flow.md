@@ -72,7 +72,7 @@ All session lifecycle writers use one PostgreSQL lock order: **user → auth ses
 7. A rotated token older than the 30-second window returns `401 REFRESH_TOKEN_REVOKED`. A cache miss, lock timeout, lease expiry or Redis failure alone is **not evidence of a security incident** and must not revoke other sessions. `logout` revocation remains a normal session termination; only an explicit security event sets reason `security` and revokes the affected session(s). Do not classify every `is_revoked = TRUE` record as token theft.
 
 ### 2.4 Logout & Session Revocation
-- Authenticate the access-token `sid`; verify that the supplied refresh token belongs to the same user and session (including an older token in that chain).
+- Authenticate the access-token `sid`; verify that the supplied refresh token belongs to the same user and session (including an older token in that chain). A refresh token that decodes but belongs to a **different** user/session returns `401 REFRESH_TOKEN_MISMATCH` — a uniform anti-enumeration 401 that reveals nothing about other sessions (planned mapping; endpoints §2.6, error-codes §2.1).
 - Acquire the user lock before the same session row lock used by rotation, set `auth_sessions.revoked_at` and `revocation_reason = 'logout'`, and revoke all still-active refresh tokens in that session with reason `logout` in one DB transaction. Commit, then delete every exact grace-cache key indexed by `refresh_grace_keys:{sid}` and the index itself. Logout affects this session, not unrelated devices.
 - For A -> B -> C rotation followed by logout using C, all cached mappings A -> B and B -> C become unusable. Cleanup failure must not restore access: all authenticated requests validate the authoritative session (`401 UNAUTHORIZED` for a revoked access-token session), and refresh returns `401 REFRESH_TOKEN_REVOKED`.
 - In-flight stream loops check both `revoked_users:{user_id}` and `revoked_sessions:{sid}` in normal operation. Publish `revoked_sessions:{sid}` after logout, with TTL covering the remaining access-token lifetime plus clock leeway. Redis failure follows ADR-010's declared degraded-stream policy.
@@ -139,7 +139,7 @@ Extension Client                                  ReadHead-BE               Rese
        |<- 200 OK -------------------------------------------------|           |
 ```
 
-- **Forgot**: ALWAYS `200 OK` with the identical neutral message whether or not the address is registered; response timing is held stable (anti-enumeration). Token TTL: `PASSWORD_RESET_TOKEN_TTL_MINUTES`, default 60 minutes.
+- **Forgot**: ALWAYS `200 OK` with the identical neutral message whether or not the address is registered; response timing is held stable (anti-enumeration). Token TTL: `PASSWORD_RESET_TOKEN_TTL_MINUTES`, default 30 minutes per ADR-021.
 - **Reset**: consumes the token (same hash-at-rest/single-use semantics as §2.7), applies the registration password rule (8–72 bytes, NUL rejected), then **revokes every `auth_sessions` row of the user with reason `security`** using the §2.5 locking/revocation discipline. All devices are signed out; the user must log in again everywhere with the new password. The consumed token can never reset again.
 - **Anti-enumeration**: invalid/expired tokens return distinct 400 codes only when a token was actually presented; the forgot-password stage never reveals account existence.
 - **Failure handling**: mail dispatch follows the same fire-and-forget/retry policy as §2.7; repeated forgot requests are capped by the same per-email resend limit.
@@ -148,6 +148,23 @@ Extension Client                                  ReadHead-BE               Rese
 - `PATCH /api/v1/users/me` with a new `email` (plus `current_password` for password accounts) verifies the current password, checks uniqueness of the normalized new address, sets `is_verified = FALSE`, and sends a verification email to the NEW address (fire-and-forget, §2.7 retry policy).
 - **Grace semantics**: the OLD email remains the effective login identity until the new address is verified; after verification, the new email replaces it. A stale/abandoned change simply leaves the account unverified on the old identity — login then follows the §2.7 unverified gate, and the user can re-request verification for whichever address is current.
 - Re-sending the change-verification uses the same `POST /auth/verify-email/resend` limits. OAuth identity links are unaffected; account takeover protections (provider-verified linking + owner notification) apply as in §2.2 and the security notes below.
+
+### 2.10 Change Password Flow (planned — BE-29)
+- `PATCH /api/v1/users/me/password` with `{current_password, new_password}`. The current password is verified with the same constant-time discipline as login (bcrypt under a shared comparison policy; unknown users are never distinguishable by timing).
+- On success, the backend **revokes every other `auth_sessions` row of the user with reason `security`** using the §2.5 locking/revocation discipline, while **keeping the current session alive** — the calling device stays signed in and does not need to re-authenticate.
+- OAuth-only accounts (no `hashed_password`) have no password to change: the request returns `400 NO_PASSWORD_SET`. Setting an initial password for an OAuth-only account is out of MVP scope (see project-overview §6); only the admin reset-link path applies.
+- New password must satisfy the registration rule (8–72 bytes, NUL rejected, §2.8).
+- **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password`; no hash change, no revocation), `400 NO_PASSWORD_SET` (OAuth-only), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL). An accepted change writes one `admin_audit_logs` row (`action = "password_changed"`). Full HTTP contract: `.docs/api/endpoints.md` §3.9 (planned — BE-29).
+
+### 2.11 Edge cases (added 2026-11-29)
+Documented client/server behaviors for scenarios outside the happy paths above:
+
+- **Refresh after 30 days idle**: the refresh token (and its session) has expired. Every refresh attempt returns `401 REFRESH_TOKEN_EXPIRED` (matching the registry, endpoints §2.3.1 and the refresh flow above); the UX is a full re-login — there is no automatic recovery, background retry loop or silent re-authentication. The extension must clear its stored tokens and navigate the user to the login screen.
+- **Token-store corruption**: if the JSON payload in the extension's token store is unreadable/corrupted, treat it exactly like "not logged in": delete the corrupted key(s), navigate to login, and never crash the background service worker or surface an error dialog. No refresh attempt is made with partial/garbage data.
+- **Missing or malformed `expires_in`**: if a login/refresh response omits or corrupts `expires_in`, the client falls back to the configured default access-token TTL without crashing its timer logic. The timer is recomputed from the fallback; the token itself remains authoritative server-side.
+- **Verify-email token after account deletion/ban**: a verification token arriving for a user that has since been deleted or banned returns a neutral `400 TOKEN_INVALID`. The response MUST NOT reveal account state (deleted vs banned vs unknown) — anti-enumeration discipline identical to §2.3.2/§2.8.
+- **Re-registration with the same email after deletion**: account deletion cascades all owned rows, which frees the email address. A new registration with that email proceeds as a completely fresh account — no data, session or verification state is inherited from the deleted account.
+- **Two concurrent change-email requests**: each pending change has its own verification token. The link confirmed LAST wins; the earlier link becomes inert because the pending-state check (current pending email + token lookup) no longer matches when it is finally clicked. No error is raised for the superseded link beyond the standard invalid-token response.
 
 ## 3. Security Considerations & Attack Scenarios
 
@@ -161,7 +178,7 @@ Extension Client                                  ReadHead-BE               Rese
 - Per-email cap (3/hour default) + shared auth bucket on resend/forgot; admin-triggered reset links are subject to the same cap and are audit-logged with the admin actor.
 
 ### 3.4 Token Theft & Brute-Force
-- 256-bit CSPRNG tokens make online guessing infeasible; hashes-only storage neutralizes database leaks; single-use (`used_at`) plus TTL (24h / 60 min) bound replay windows; `secrets.compare_digest` prevents timing oracles. A successful password reset revokes all sessions (reason `security`), cutting off any attacker holding a stolen session.
+- 256-bit CSPRNG tokens make online guessing infeasible; hashes-only storage neutralizes database leaks; single-use (`used_at`) plus TTL (24h / 30 minutes) bound replay windows; `secrets.compare_digest` prevents timing oracles. A successful password reset revokes all sessions (reason `security`), cutting off any attacker holding a stolen session.
 
 ### 3.5 Session Fixation
 - Every login and OAuth issuance creates a NEW `auth_sessions` row with a fresh JWT `sid` and token pair; tokens are never reissued across logins, so a pre-authentication token cannot be carried into a post-authentication session.
