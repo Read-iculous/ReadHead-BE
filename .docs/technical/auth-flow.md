@@ -32,6 +32,8 @@ Extension Client                                  ReadHead-BE
 ### 2.2 Google & GitHub OAuth2 Flow
 For Chrome Extensions, Google OAuth verifies a signed Google ID Token, while GitHub OAuth exchanges an authorization code.
 
+**Account selection (client-side contract)**: the client's Google sign-in request always includes `prompt=select_account`, so Google shows the account chooser on every sign-in instead of silently reusing the last-used account. The backend is unaffected by this parameter (it only verifies the resulting ID Token), but the verified `sub`/`email` may legitimately differ between attempts — auto-linking by verified email (below) still applies. GitHub offers no equivalent parameter; the client sends `allow_signup=true` and account switching is handled on the provider side.
+
 Validate provider response types before looking up/linking users. Google tokeninfo must include a non-empty bounded string subject, syntactically valid email, explicit boolean verification flag (including Google's `"true"`/`"false"` representations), integer expiry (including tokeninfo's decimal string representation), trusted issuer and matching audience. GitHub requires a non-empty code-exchange token, positive integer profile ID and typed email/primary/verified records. Malformed payloads return `401 TOKEN_INVALID`; unverified Google email returns `403 EMAIL_NOT_VERIFIED`, and a valid GitHub email list without a verified primary email returns `400 OAUTH_EMAIL_MISSING`. Optional display metadata must be strings or null. Reject invalid identity data before any database mutation.
 
 ```
