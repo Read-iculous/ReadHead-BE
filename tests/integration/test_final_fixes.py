@@ -72,7 +72,9 @@ async def test_sync_create_mutation_roundtrip_and_duplicate(system) -> None:
             ]
         ),
     )
-    assert stale.status_code == 422
+    assert stale.status_code == 400
+    assert stale.json()["code"] == "INVALID_SYNC_MUTATION"
+    assert stale.json()["field"] == "mutations.0"
 
     pulled = await system.http.post(
         "/api/v1/sync/pull", headers=account["headers"], json={}
@@ -82,7 +84,9 @@ async def test_sync_create_mutation_roundtrip_and_duplicate(system) -> None:
 
 
 @pytest.mark.asyncio
-async def test_deleting_default_provider_key_resets_default_provider(system) -> None:
+async def test_deleting_default_provider_key_resets_default_provider(
+    system, wire: ProviderWire
+) -> None:
     account = await system.account()
     await store_key(system, account, "openai")
     patched = await system.http.patch(

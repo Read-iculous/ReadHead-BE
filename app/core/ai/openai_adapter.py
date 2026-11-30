@@ -40,7 +40,7 @@ class OpenAIProvider(BaseAIProvider):
                 finally:
                     await shielded_cleanup(stream.close)
         except (openai.APIError, ValueError) as exc:
-            raise provider_error(exc) from exc
+            raise provider_error(exc, midstream=True) from exc
 
     async def validate_key(self) -> bool:
         """Validate authentication without creating a completion."""
