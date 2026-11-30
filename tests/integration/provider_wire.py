@@ -38,6 +38,13 @@ class ProviderWire:
         self.calls: list[dict] = []
         self.closed = 0
         self.finish_reason = "stop"
+        # Terminal usage metadata (BE-20); set to None for missing-metadata tests.
+        self.usage: dict | None = dict(
+            input_tokens=7, output_tokens=13, total_tokens=20
+        )
+        # Simulate misbehaving hosts that stream one more content chunk after
+        # the finish_reason frame ("content after the finish reason").
+        self.trailing: str | None = None
         self.before_chunk = None
         self.google = dict(
             aud="google-test-client",
@@ -187,6 +194,48 @@ class ProviderWire:
                     )
                     + "\n\n"
                 )
+            if self.trailing:
+                events.append(
+                    "data: "
+                    + json.dumps(
+                        {
+                            "id": "chatcmpl-test",
+                            "object": "chat.completion.chunk",
+                            "created": 1,
+                            "model": "test-model",
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "delta": {
+                                        "role": "assistant",
+                                        "content": self.trailing,
+                                    },
+                                    "finish_reason": None,
+                                }
+                            ],
+                        }
+                    )
+                    + "\n\n"
+                )
+            if self.usage:
+                events.append(
+                    "data: "
+                    + json.dumps(
+                        {
+                            "id": "chatcmpl-test",
+                            "object": "chat.completion.chunk",
+                            "created": 1,
+                            "model": "test-model",
+                            "choices": [],
+                            "usage": {
+                                "prompt_tokens": self.usage["input_tokens"],
+                                "completion_tokens": self.usage["output_tokens"],
+                                "total_tokens": self.usage["total_tokens"],
+                            },
+                        }
+                    )
+                    + "\n\n"
+                )
             events.append("data: [DONE]\n\n")
         elif host == "generativelanguage.googleapis.com":
             events = [
@@ -204,6 +253,32 @@ class ProviderWire:
                 events.append(
                     "data: "
                     + json.dumps({"candidates": [{"finishReason": reason}]})
+                    + "\n\n"
+                )
+            if self.trailing:
+                events.append(
+                    "data: "
+                    + json.dumps(
+                        {
+                            "candidates": [
+                                {"content": {"parts": [{"text": self.trailing}]}}
+                            ]
+                        }
+                    )
+                    + "\n\n"
+                )
+            if self.usage:
+                events.append(
+                    "data: "
+                    + json.dumps(
+                        {
+                            "usageMetadata": {
+                                "promptTokenCount": self.usage["input_tokens"],
+                                "candidatesTokenCount": self.usage["output_tokens"],
+                                "totalTokenCount": self.usage["total_tokens"],
+                            }
+                        }
+                    )
                     + "\n\n"
                 )
         else:

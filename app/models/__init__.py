@@ -9,6 +9,7 @@ from app.models.highlight import Highlight
 from app.models.quiz import QuizRecord
 from app.models.reading_history import ReadingHistory
 from app.models.refresh_token import RefreshToken
+from app.models.usage import UsageDaily
 from app.models.user import OAuthAccount, User
 from app.models.user_setting import UserSetting
 
@@ -24,6 +25,7 @@ __all__ = [
     "QuizRecord",
     "ReadingHistory",
     "RefreshToken",
+    "UsageDaily",
     "User",
     "OAuthAccount",
     "UserSetting",

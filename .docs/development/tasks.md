@@ -1,7 +1,7 @@
 # ReadHead-BE — Backend Implementation Task Breakdown
 
 Implementation status: see `implementation-status.md`. Backend source for BE-01–BE-16 and BE-18 is implemented; BE-17 automated tests/coverage are explicitly deferred by the user. Acceptance criteria below remain the verification checklist, not a claim that every scenario has been tested.
-BE-20 is newly added and documented in full but NOT yet implemented (docs complete; code pending). BE-19 was implemented on 2026-11-29.
+BE-20 was implemented on 2026-11-30 (usage_daily model + migration 0006, provider terminal-frame usage parsing with trailing-chunk absorption, `GET /users/me/usage`, done-event `input_tokens`/`output_tokens`). BE-19 was implemented on 2026-11-29.
 BE-21, BE-22 and BE-23 are newly added tasks documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-20 are unchanged.
 BE-24, BE-25 and BE-26 are newly added tasks documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-23 are unchanged.
 BE-27 is a newly added task documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-26 are unchanged.

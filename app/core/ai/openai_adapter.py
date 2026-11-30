@@ -14,10 +14,23 @@ from app.core.ai.errors import provider_error
 class OpenAIProvider(BaseAIProvider):
     """Request-scoped asynchronous OpenAI streaming."""
 
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        # Populated from the terminal usage chunk; None when metadata is absent.
+        self.usage: dict | None = None
+
     async def generate_stream(
         self, messages: list[dict], model: str
     ) -> AsyncGenerator[str, None]:
         self.finish_reason = None
+        self.usage = None
+        # Some OpenAI-compatible hosts (vLLM/LiteLLM gateways, aggregators)
+        # send trailing reasoning-only or content chunks after the terminal
+        # finish_reason frame. Relaying them breaks strict SSE consumers with
+        # "received content after the finish reason", so everything after the
+        # terminal reason is absorbed while the stream is still consumed to
+        # receive the usage chunk (empty choices).
+        finished = False
         try:
             async with shielded_context(
                 openai.AsyncOpenAI(api_key=self.key, max_retries=0, timeout=45)
@@ -26,17 +39,26 @@ class OpenAIProvider(BaseAIProvider):
                     model=model,
                     messages=cast(list[ChatCompletionMessageParam], messages),
                     stream=True,
+                    stream_options={"include_usage": True},
                     max_tokens=4096,
                 )
                 try:
                     async for event in stream:
+                        event_usage = getattr(event, "usage", None)
                         if event.choices:
                             choice = event.choices[0]
                             reason = getattr(choice, "finish_reason", None)
                             if reason is not None:
                                 self.finish_reason = reason
-                            if choice.delta.content:
+                                finished = True
+                            if choice.delta.content and not finished:
                                 yield choice.delta.content
+                        if event_usage is not None:
+                            # Terminal usage chunk (choices is empty on it).
+                            self.usage = dict(
+                                input_tokens=event_usage.prompt_tokens,
+                                output_tokens=event_usage.completion_tokens,
+                            )
                 finally:
                     await shielded_cleanup(stream.close)
         except (openai.APIError, ValueError) as exc:

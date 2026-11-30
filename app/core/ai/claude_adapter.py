@@ -14,10 +14,16 @@ from app.core.ai.formatter import HistoryFormatter
 class ClaudeProvider(BaseAIProvider):
     """Request-scoped Claude integration with context-managed stream closure."""
 
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        # Filled from the message_start/message_delta usage frames; None if absent.
+        self.usage: dict | None = None
+
     async def generate_stream(
         self, messages: list[dict], model: str
     ) -> AsyncGenerator[str, None]:
         self.finish_reason = None
+        self.usage = None
         system, turns = HistoryFormatter.normalize(messages)
         try:
             async with shielded_context(
@@ -41,6 +47,13 @@ class ClaudeProvider(BaseAIProvider):
                             "max_tokens": "length",
                             "model_context_window_exceeded": "length",
                         }.get(message.stop_reason, message.stop_reason)
+                    if getattr(message, "usage", None) is not None:
+                        self.usage = dict(
+                            input_tokens=message.usage.input_tokens,
+                            output_tokens=getattr(
+                                message.usage, "output_tokens", None
+                            ),
+                        )
         except (anthropic.APIError, ValueError) as exc:
             raise provider_error(exc, midstream=True) from exc
 

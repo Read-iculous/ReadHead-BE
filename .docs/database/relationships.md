@@ -208,7 +208,7 @@ erDiagram
 - **Message Cascade**: When a `message` is deleted, its `ai_feedback` is **CASCADED**.
 - **`reading_history.is_bookmarked` note**: the column is **still present in the current schema** (`app/models/reading_history.py`) but is exposed by no endpoint or sync payload; dropping it is planned — BE-26 (migration `0008`, not yet implemented). Bookmarks are not a backend feature.
 - **Token tables note**: `email_verification_tokens` and `password_reset_tokens` store only SHA-256 hex digests of single-use 256-bit URL-safe tokens (unique `token_hash`, nullable `used_at`); TTLs are `VERIFICATION_TOKEN_TTL_HOURS` = 24h and `PASSWORD_RESET_TOKEN_TTL_MINUTES` = 30 minutes per ADR-021 (planned — BE-19, migration `0005`).
-- **`usage_daily` note**: unique `[user_id, date, provider, model]` with atomic upsert-increment counters (planned — BE-20, migration `0006`); not part of `/sync`.
+- **`usage_daily` note**: unique `[user_id, date, provider, model]` with atomic upsert-increment counters (implemented — BE-20, migration `0006`); not part of `/sync`.
 - **Index Recommendations**:
   - `users(email)`: Unique index.
   - `user_api_keys(user_id, provider)`: Unique index.

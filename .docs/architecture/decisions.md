@@ -205,7 +205,7 @@
 ---
 
 ## ADR-016: Backend-Mediated Usage Tracking via Daily Aggregates (Privacy-Compatible)
-- **Status**: Accepted (docs complete; NOT implemented — BE-20)
+- **Status**: Accepted and implemented (BE-20)
 - **Context**: Users need visibility into their AI consumption, but per-message usage records would create a content-linked telemetry trail — unacceptable for Privacy Mode — and admin per-user usage views would violate the project's privacy guardrails.
 - **Decision**:
   1. **Aggregate-only storage**: After each completed generation, upsert-increment one row per `(user_id, date, provider, model)` in `usage_daily` (migration `0006`): `request_count`, `input_tokens`, `output_tokens`. No message IDs, URLs, prompts or response text are recorded, so the aggregate carries zero content linkage.
