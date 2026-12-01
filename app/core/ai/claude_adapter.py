@@ -42,7 +42,7 @@ class ClaudeProvider(BaseAIProvider):
                             "model_context_window_exceeded": "length",
                         }.get(message.stop_reason, message.stop_reason)
         except (anthropic.APIError, ValueError) as exc:
-            raise provider_error(exc) from exc
+            raise provider_error(exc, midstream=True) from exc
 
     async def validate_key(self) -> bool:
         """Check the provider model listing without generating user content."""

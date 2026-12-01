@@ -67,7 +67,7 @@ class GeminiProvider(BaseAIProvider):
                                 if part.get("text"):
                                     yield part["text"]
         except (httpx.HTTPError, ValueError, KeyError) as exc:
-            raise provider_error(exc) from exc
+            raise provider_error(exc, midstream=True) from exc
 
     async def validate_key(self) -> bool:
         """List available models using the user's key in a header."""

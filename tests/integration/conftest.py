@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
+from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy import delete
 from sqlalchemy import update as sa_update
@@ -31,6 +32,12 @@ def no_email_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
         return False
 
     monkeypatch.setattr(email_service, "send_email", fail_send)
+    # A local .env may carry a live RESEND_API_KEY; the suite asserts the
+    # unconfigured dispatch flag regardless of developer machine configuration.
+    # Patch the settings source itself so module-level aliases
+    # (`from email_service import configured`) observe the same state.
+    cfg = get_settings().model_copy(update=dict(resend_api_key=SecretStr("")))
+    monkeypatch.setattr(email_service, "get_settings", lambda: cfg)
 
 
 @pytest.fixture
