@@ -36,9 +36,7 @@ def no_email_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
     # unconfigured dispatch flag regardless of developer machine configuration.
     # Patch the settings source itself so module-level aliases
     # (`from email_service import configured`) observe the same state.
-    cfg = get_settings().model_copy(
-        update=dict(resend_api_key=SecretStr(""))
-    )
+    cfg = get_settings().model_copy(update=dict(resend_api_key=SecretStr("")))
     monkeypatch.setattr(email_service, "get_settings", lambda: cfg)
 
 
