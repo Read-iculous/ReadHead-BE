@@ -1,16 +1,18 @@
 """Grounded quiz generation, hidden answer storage and atomic single grading."""
 
 import json
+from datetime import datetime, time, timedelta, timezone
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import Float, func, select
 
 from app.core import redis
 from app.core.auth import Principal
 from app.core.database import transaction
 from app.core.exceptions import AppException
+from app.core.security import utcnow
 from app.models.quiz import QuizRecord
 from app.schemas.quiz import GeneratedQuiz, QuizGenerateRequest, QuizSubmitRequest
 from app.services.ai_service import complete_source
@@ -76,6 +78,7 @@ async def generate(principal: Principal, data: QuizGenerateRequest) -> dict:
                     id=qid,
                     user_id=principal.user_id,
                     page_url=data.page_url,
+                    page_title=data.page_title,
                     questions_payload=questions,
                 )
             )
@@ -139,6 +142,7 @@ async def submit(principal: Principal, qid: UUID, data: QuizSubmitRequest) -> di
             result = grade(row.questions_payload, data.answers)
             row.user_answers = data.answers
             row.score = result["score"]
+            row.submitted_at = utcnow()
             return {"data": result}
     key = f"ephemeral_quiz:{qid}"
     try:
@@ -168,3 +172,191 @@ async def submit(principal: Principal, qid: UUID, data: QuizSubmitRequest) -> di
         raise AppException(
             503, "SERVICE_DEGRADED", "Private quiz cache is unavailable"
         ) from exc
+
+
+def _history_item(row: QuizRecord) -> dict:
+    """Serialize one history row; totals stay derived from the JSONB payload."""
+    return dict(
+        id=row.id,
+        page_url=row.page_url,
+        page_title=row.page_title,
+        total_questions=len(row.questions_payload),
+        score=row.score,
+        is_submitted=row.score is not None,
+        created_at=row.created_at,
+        submitted_at=row.submitted_at,
+    )
+
+
+def _parse_range(start, end) -> tuple:
+    """Validate required UTC date bounds and enforce the 366-day ceiling."""
+    if start is None or end is None:
+        raise AppException(422, "VALIDATION_ERROR", "Both from and to are required")
+    if end < start:
+        raise AppException(422, "VALIDATION_ERROR", "to must not precede from")
+    if (end - start).days > 366:
+        raise AppException(
+            422, "VALIDATION_ERROR", "Date range must not exceed 366 days"
+        )
+    return start, end
+
+
+async def history(
+    principal: Principal,
+    page: int,
+    page_size: int,
+    start,
+    end,
+    domain: str | None,
+    status: str,
+) -> dict:
+    """Paginated persistent quiz history; Privacy-Mode quizzes never appear."""
+    if (start is None) != (end is None):
+        raise AppException(
+            422, "VALIDATION_ERROR", "from and to must be supplied together"
+        )
+    if start is not None:
+        start, end = _parse_range(start, end)
+        start_filter = datetime.combine(start, time.min, tzinfo=timezone.utc)
+        end_filter = (
+            start_filter + (end - start).days * timedelta(days=1) + timedelta(days=1)
+        )
+    else:
+        start_filter = None
+        end_filter = None
+    filters = [
+        QuizRecord.user_id == principal.user_id,
+    ]
+    if start_filter is not None:
+        filters.extend(
+            [
+                func.timezone("UTC", QuizRecord.created_at) >= start_filter,
+                func.timezone("UTC", QuizRecord.created_at) < end_filter,
+            ]
+        )
+    if status == "submitted":
+        filters.append(QuizRecord.score.is_not(None))
+    elif status == "unsubmitted":
+        filters.append(QuizRecord.score.is_(None))
+    if domain:
+        # Same IDNA normalization as the domain blacklist; match the host
+        # inside stored URLs without trusting raw user input as a pattern.
+        from app.core.privacy.domain_filter import normalize_domain
+
+        normalized = normalize_domain(domain).replace("%", "").replace("_", "")
+        filters.append(QuizRecord.page_url.ilike(f"%{normalized}%"))
+    async with transaction() as db:
+        query = (
+            select(QuizRecord)
+            .where(*filters)
+            .order_by(QuizRecord.created_at.desc(), QuizRecord.id.desc())
+        )
+        total = (
+            await db.scalar(
+                select(func.count()).select_from(query.order_by(None).subquery())
+            )
+            or 0
+        )
+        rows = (
+            await db.scalars(query.offset((page - 1) * page_size).limit(page_size))
+        ).all()
+        items = [_history_item(row) for row in rows]
+    return dict(
+        data=dict(
+            items=items,
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=(total + page_size - 1) // page_size,
+        )
+    )
+
+
+async def stats(principal: Principal, start, end) -> dict:
+    """Daily submitted-only aggregates for the dashboard chart."""
+    start, end = _parse_range(start, end)
+    day = func.date(func.timezone("UTC", QuizRecord.created_at)).label("day")
+    ratio = QuizRecord.score.cast(Float) / func.jsonb_array_length(
+        QuizRecord.questions_payload
+    )
+    lower = datetime.combine(start, time.min, tzinfo=timezone.utc)
+    upper = lower + (end - start).days * timedelta(days=1) + timedelta(days=1)
+    filters = [
+        QuizRecord.user_id == principal.user_id,
+        QuizRecord.score.is_not(None),
+        func.timezone("UTC", QuizRecord.created_at) >= lower,
+        func.timezone("UTC", QuizRecord.created_at) < upper,
+    ]
+    async with transaction() as db:
+        daily = (
+            await db.execute(
+                select(day, func.count().label("attempts"), func.avg(ratio))
+                .where(*filters)
+                .group_by(day)
+                .order_by(day)
+            )
+        ).all()
+        overall = (
+            await db.execute(
+                select(func.count().label("total"), func.avg(ratio)).where(*filters)
+            )
+        ).one()
+    return dict(
+        data=dict(
+            days=[
+                dict(
+                    date=str(row.day),
+                    attempts=row.attempts,
+                    avg_score=round(row.avg, 3) if row.avg is not None else 0.0,
+                )
+                for row in daily
+            ],
+            overall=dict(
+                total_submitted=overall.total,
+                avg_score=round(overall.avg, 3) if overall.total else 0.0,
+            ),
+        )
+    )
+
+
+async def detail(principal: Principal, qid: UUID) -> dict:
+    """Owner-only quiz review; answers stay hidden until the single submission."""
+    async with transaction() as db:
+        row = await db.scalar(
+            select(QuizRecord).where(
+                QuizRecord.id == qid, QuizRecord.user_id == principal.user_id
+            )
+        )
+    if row is None:
+        # Privacy-Mode quizzes are Redis-ephemeral and never surface here either.
+        raise AppException(404, "QUIZ_NOT_FOUND", "Quiz not found")
+    submitted = row.score is not None
+    questions = []
+    for q in row.questions_payload:
+        item = dict(
+            question_id=q["question_id"],
+            question_text=q["question_text"],
+            options=q["options"],
+        )
+        if submitted and row.user_answers:
+            selected = row.user_answers.get(str(q["question_id"]))
+            item.update(
+                selected_option=selected,
+                correct_option=q["correct_option"],
+                is_correct=selected == q["correct_option"],
+                explanation=q["explanation"],
+            )
+        questions.append(item)
+    return dict(
+        data=dict(
+            id=row.id,
+            page_url=row.page_url,
+            page_title=row.page_title,
+            is_submitted=submitted,
+            created_at=row.created_at,
+            submitted_at=row.submitted_at,
+            questions=questions,
+            score=row.score,
+            total=len(row.questions_payload),
+        )
+    )

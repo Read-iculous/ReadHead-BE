@@ -69,12 +69,18 @@ Revisions are implemented in `alembic/versions/0001_initial_schema_create_all_tw
 - **Status**: Implemented — verified with `upgrade head` / `downgrade -1` / `upgrade head`.
 
 
-## Planned — Personalization consent and quiz history (BE-22 / BE-23, NOT yet implemented)
+## Implemented — `0008_quiz_history` (BE-22, 2026-12-03)
 
-- **Revision**: a follow-up revision after `0007_add_ui_language`. Ordering only requires `0001`; it can be generated after `0005`/`0006`/`0007` regardless of which of those lands first.
-- **Design**: Fully additive — one nullable-safe column on `user_settings` (`personalization_consent BOOLEAN NOT NULL DEFAULT FALSE`), two nullable columns on `quiz_records` (`submitted_at TIMESTAMPTZ NULL`, `page_title VARCHAR(500) NULL`), and one B-tree index on `quiz_records` (`(user_id, score)` for stats aggregates — the `(user_id, created_at)` history index already exists from `0001_initial_schema`). No data backfill: existing rows take the defaults/NULLs, and `total_questions` stays derived from `questions_payload` JSONB. No whitelist or new domain table is introduced (domain blacklist remains the only domain-level control).
-- **Application**: Generate with `alembic revision --autogenerate` after updating the ORM models, review the generated file, and apply with `alembic upgrade head`. Downgrade drops only the added columns/indexes and must be tested with `alembic downgrade -1` before application.
-- **Status**: Documented contract only; see `.docs/development/tasks.md` (BE-22, BE-23) and ADR-017.
+- **Revision**: `0008_quiz_history`, following `0007_add_ui_language`.
+- **Design**: Two nullable columns on `quiz_records` (`submitted_at TIMESTAMPTZ NULL`, `page_title VARCHAR(500) NULL`) and one B-tree index `idx_quiz_records_user_score (user_id, score)` for stats aggregates (the `(user_id, created_at)` history index already exists from `0001_initial_schema`). No data backfill; `total_questions` stays derived from `questions_payload` JSONB — no new column.
+- **Status**: Implemented — verified with `upgrade head` / `downgrade -1` / `upgrade head`.
+
+
+## Planned — Personalization consent (BE-23, NOT yet implemented)
+
+- **Revision**: a follow-up revision after `0008_quiz_history`.
+- **Design**: One nullable-safe column on `user_settings` (`personalization_consent BOOLEAN NOT NULL DEFAULT FALSE`). No data backfill; existing rows take the default. See `.docs/development/tasks.md` (BE-23) and ADR-017.
+- **Status**: Documented contract only.
 
 
 ## Planned — Drop `reading_history.is_bookmarked` (BE-26, NOT yet implemented)

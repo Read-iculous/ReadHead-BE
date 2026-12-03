@@ -95,7 +95,13 @@ class OperationalMiddleware:
                     if path.startswith("/api/v1/auth/")
                     else (
                         "ai"
-                        if path.startswith(("/api/v1/ai/", "/api/v1/quiz/"))
+                        # Quiz history reads (BE-22) cost no generation and use
+                        # the general bucket; only quiz POSTs are AI-bucketed.
+                        if path.startswith(("/api/v1/ai/",))
+                        or (
+                            path.startswith("/api/v1/quiz/")
+                            and scope["method"] != "GET"
+                        )
                         else "api"
                     )
                 )
