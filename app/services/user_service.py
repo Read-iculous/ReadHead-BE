@@ -1,6 +1,7 @@
 """User profile, preferences and account data lifecycle."""
 
 import asyncio
+from datetime import date
 
 from sqlalchemy import select
 
@@ -9,6 +10,7 @@ from app.core.auth import Principal
 from app.core.database import transaction
 from app.core.exceptions import AppException
 from app.core.security import utcnow, verify_password
+from app.models.usage import UsageDaily
 from app.models.user import OAuthAccount, User
 from app.schemas.common import public
 from app.schemas.user import (
@@ -133,6 +135,59 @@ async def update_settings(principal: Principal, data: UserSettingUpdateRequest) 
         row.updated_at = stamp
         await db.flush()
         return {"data": public(row, SETTINGS_FIELDS)}
+
+
+async def get_usage(
+    principal: Principal, period: str, start: date | None, end: date | None
+) -> dict:
+    """Return the owner's daily AI usage aggregates (BE-20, endpoints §3.6)."""
+    today = utcnow().date()
+    if start is None and end is None:
+        start = today.replace(day=1) if period == "month" else today
+        end = today
+    elif start is None or end is None:
+        anchor = start or end
+        assert anchor is not None
+        start, end = anchor, anchor
+    if (end - start).days > 366:
+        raise AppException(
+            422, "VALIDATION_ERROR", "Usage range must not exceed 366 days"
+        )
+    async with transaction() as db:
+        rows = (
+            await db.execute(
+                select(
+                    UsageDaily.date,
+                    UsageDaily.provider,
+                    UsageDaily.model,
+                    UsageDaily.request_count,
+                    UsageDaily.input_tokens,
+                    UsageDaily.output_tokens,
+                )
+                .where(
+                    UsageDaily.user_id == principal.user_id,
+                    UsageDaily.date >= start,
+                    UsageDaily.date <= end,
+                )
+                .order_by(UsageDaily.date, UsageDaily.provider, UsageDaily.model)
+            )
+        ).all()
+    return {
+        "data": {
+            "period": period,
+            "items": [
+                dict(
+                    date=row.date,
+                    provider=row.provider,
+                    model=row.model,
+                    request_count=row.request_count,
+                    input_tokens=row.input_tokens,
+                    output_tokens=row.output_tokens,
+                )
+                for row in rows
+            ],
+        }
+    }
 
 
 async def delete_account(principal: Principal, data: AccountDeleteRequest) -> None:

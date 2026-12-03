@@ -1,6 +1,6 @@
 """Explicit public response schemas; secret ORM fields cannot escape these boundaries."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Generic, Literal, TypeVar
 from uuid import UUID
 
@@ -99,6 +99,24 @@ class UserSettingResponse(PublicModel):
     blacklisted_domains: list[str]
     version: int
     updated_at: datetime
+
+
+class UsageItemResponse(PublicModel):
+    """One daily aggregate row scoped to the requesting owner (BE-20)."""
+
+    date: date
+    provider: str
+    model: str
+    request_count: int
+    input_tokens: int
+    output_tokens: int
+
+
+class UsageResponse(PublicModel):
+    """Bounded-window aggregate response (endpoints §3.6)."""
+
+    period: str
+    items: list[UsageItemResponse]
 
 
 class ConversationResponse(PublicModel):

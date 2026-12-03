@@ -12,6 +12,9 @@ class BaseAIProvider(ABC):
     def __init__(self, key: str) -> None:
         self.key = key
         self.finish_reason: str | None = None
+        # Terminal-frame usage metadata (BE-20): {"input_tokens", "output_tokens"}
+        # with None values or entirely None when the provider omits it.
+        self.usage: dict | None = None
 
     @abstractmethod
     async def generate_stream(

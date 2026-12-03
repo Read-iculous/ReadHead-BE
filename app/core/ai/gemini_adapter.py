@@ -16,10 +16,20 @@ from app.core.exceptions import AppException
 class GeminiProvider(BaseAIProvider):
     """Translate standard roles into Gemini content parts."""
 
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        # Filled from the terminal usageMetadata frame; None when absent.
+        self.usage: dict | None = None
+
     async def generate_stream(
         self, messages: list[dict], model: str
     ) -> AsyncGenerator[str, None]:
         self.finish_reason = None
+        self.usage = None
+        # Absorb any text arriving after the terminal finishReason frame, the
+        # same "content after the finish reason" failure class as OpenAI
+        # compatible hosts; keep consuming so usageMetadata is still seen.
+        finished = False
         if not re.fullmatch(r"[a-zA-Z0-9_.-]+", model):
             raise AppException(422, "VALIDATION_ERROR", "Invalid model name", "model")
         system, turns = HistoryFormatter.normalize(messages)
@@ -63,9 +73,17 @@ class GeminiProvider(BaseAIProvider):
                                     "STOP": "stop",
                                     "MAX_TOKENS": "length",
                                 }.get(reason, reason)
+                                finished = True
                             for part in candidate.get("content", {}).get("parts", []):
-                                if part.get("text"):
+                                if part.get("text") and not finished:
                                     yield part["text"]
+                        metadata = event.get("usageMetadata")
+                        if isinstance(metadata, dict):
+                            # Terminal frame; a later frame simply overwrites.
+                            self.usage = dict(
+                                input_tokens=metadata.get("promptTokenCount"),
+                                output_tokens=metadata.get("candidatesTokenCount"),
+                            )
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             raise provider_error(exc, midstream=True) from exc
 

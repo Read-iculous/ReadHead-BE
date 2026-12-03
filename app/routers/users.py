@@ -1,10 +1,14 @@
 """Authenticated profile, preferences and account lifecycle routes."""
 
-from fastapi import APIRouter, Depends, Response
+from datetime import date
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.core.auth import Principal, get_current_user
 from app.schemas.responses import (
     Envelope,
+    UsageResponse,
     UserResponse,
     UserSettingResponse,
     UserWithVerificationResponse,
@@ -37,6 +41,21 @@ async def update_profile(
 ) -> dict:
     """Update the profile; an email change re-verifies the new address (BE-19)."""
     return await user_service.update_profile(current, data)
+
+
+@router.get(
+    "/me/usage",
+    response_model=Envelope[UsageResponse],
+    response_model_exclude_none=False,
+)
+async def usage(
+    period: Literal["day", "month"] = "day",
+    from_: date | None = Query(None, alias="from"),
+    to: date | None = None,
+    current: Principal = Depends(get_current_user),
+) -> dict:
+    """Read the authenticated owner's daily AI usage aggregates (BE-20)."""
+    return await user_service.get_usage(current, period, from_, to)
 
 
 @router.delete("/me", status_code=204)

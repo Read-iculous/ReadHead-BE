@@ -232,7 +232,7 @@ Single-use hashed tokens sent via Resend to reset a forgotten password. Same has
 | `created_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Token issuance timestamp |
 *(Unique `token_hash`; indexes on `(user_id)` and `(token_hash)`. Successful reset consumes the token, updates the password and revokes every `auth_sessions` row of the user with reason `security` — see `.docs/technical/auth-flow.md` §2.5 and §2.8. As with `email_verification_tokens`, no automated token-purge maintenance job exists in the code yet — only manual CLI cleanup (ADR-020 cleanup job deferred).)*
 
-### 2.15 `usage_daily` (AI Usage Tracking — BE-20)
+### 2.15 `usage_daily` (AI Usage Tracking — BE-20, implemented; migration `0006`)
 Daily per-user/provider/model aggregate counters, upsert-incremented after each completed AI generation. Pure metadata: no message IDs, prompts or response content are recorded, so Privacy Mode remains fully compatible.
 | Column | Type | Nullable | Default | Description |
 |---|---|---|---|---|

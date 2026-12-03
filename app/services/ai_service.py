@@ -11,7 +11,8 @@ from uuid import UUID, uuid4
 
 from fastapi.encoders import jsonable_encoder
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core import redis
 from app.core.ai.base import BaseAIProvider
@@ -22,7 +23,9 @@ from app.core.ai.grounding import attribution, build_messages
 from app.core.auth import Principal
 from app.core.database import transaction
 from app.core.exceptions import AppException
+from app.core.security import utcnow
 from app.models.conversation import Conversation, Message
+from app.models.usage import UsageDaily
 from app.schemas.ai import AiStreamRequest, ProactiveSuggestRequest
 from app.schemas.common import validate_postgres_text
 from app.services.api_key_service import active_key
@@ -222,6 +225,49 @@ async def prepare(principal: Principal, data: AiStreamRequest) -> PreparedStream
         raise
 
 
+async def record_usage(
+    user_id: UUID, provider: str, model: str, usage: dict | None
+) -> None:
+    """Upsert-increment the daily aggregate once per completed generation.
+
+    Atomic `ON CONFLICT` increments never lose concurrent completions; rows
+    stay aggregate-only (no message IDs, prompts or response content), so
+    Privacy Mode records usage without any content linkage. A recording
+    failure never breaks the completed stream — it is metadata, not content.
+    """
+    values = usage or {}
+    try:
+        async with transaction() as db:
+            stmt = insert(UsageDaily).values(
+                user_id=user_id,
+                date=utcnow().date(),
+                provider=provider,
+                model=model,
+                request_count=1,
+                input_tokens=values.get("input_tokens") or 0,
+                output_tokens=values.get("output_tokens") or 0,
+                updated_at=utcnow(),
+            )
+            await db.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["user_id", "date", "provider", "model"],
+                    set_=dict(
+                        request_count=UsageDaily.request_count + 1,
+                        input_tokens=UsageDaily.input_tokens
+                        + func.coalesce(stmt.excluded.input_tokens, 0),
+                        output_tokens=UsageDaily.output_tokens
+                        + func.coalesce(stmt.excluded.output_tokens, 0),
+                        updated_at=utcnow(),
+                    ),
+                )
+            )
+    except Exception:
+        # asyncpg surfaces raw OSError (e.g. ConnectionRefusedError) outside the
+        # SQLAlchemyError hierarchy; usage is best-effort metadata and must
+        # never break a completed stream.
+        logger.warning("usage_recording_failed")
+
+
 async def persist(
     principal: Principal, prepared: PreparedStream, text: str, metadata: dict
 ) -> None:
@@ -326,6 +372,12 @@ async def generate(
             )
         for citation in citations:
             yield event("citation", citation)
+        # Aggregate usage is recorded after the authoritative revocation check
+        # and before/with content persistence; Privacy Mode still records it.
+        usage = prepared.provider.usage or {}
+        await record_usage(
+            principal.user_id, prepared.provider_name, prepared.model, usage
+        )
         try:
             await persist(principal, prepared, text, metadata)
             persisted = True
@@ -343,7 +395,14 @@ async def generate(
                 finish_reason=finish_reason,
                 provider=prepared.provider_name,
                 model=prepared.model,
-                total_tokens=None,
+                total_tokens=(
+                    usage["input_tokens"] + usage["output_tokens"]
+                    if usage.get("input_tokens") is not None
+                    and usage.get("output_tokens") is not None
+                    else None
+                ),
+                input_tokens=usage.get("input_tokens"),
+                output_tokens=usage.get("output_tokens"),
                 **metadata,
             ),
         )
