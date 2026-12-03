@@ -867,7 +867,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-### 6.3 GET `/api/v1/quiz` (Quiz History — BE-22)
+### 6.3 GET `/api/v1/quiz` (Quiz History — BE-22, **implemented 2026-12-03**)
 - **Description**: Paginated quiz history for the authenticated user, built from `quiz_records` (Privacy-Mode quizzes are NOT listed — they are Redis-ephemeral with a 30-minute TTL and leave no persistent rows; the list endpoint simply returns the persistent history). Supports dashboard-style filtering by date range, domain and submission status.
 - **Auth**: Required
 - **Rate bucket**: Covered by the **general API bucket** (`API_REQUESTS_PER_MINUTE`, 120/min per identity) — NOT the AI/quiz generation bucket (`AI_REQUESTS_PER_MINUTE`), since it performs no generation.
@@ -903,7 +903,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - Unsubmitted quizzes appear with `is_submitted: false`, `score: null`, `submitted_at: null`; a user with no quiz history receives an empty `items` array with `total: 0`, not an error.
 - **Error codes**: `422 VALIDATION_ERROR` (bad dates/page params/out-of-range range).
 
-### 6.4 GET `/api/v1/quiz/stats` (Quiz Statistics — BE-22)
+### 6.4 GET `/api/v1/quiz/stats` (Quiz Statistics — BE-22, **implemented 2026-12-03**)
 - **Description**: Daily aggregate quiz statistics for the dashboard chart. Same persistent-history scope and Privacy-Mode exclusion as §6.3; same **general** rate bucket.
 - **Auth**: Required
 - **Query Params**: `from`, `to` — `YYYY-MM-DD` UTC, required bounded range (max 366 days; out-of-range returns `422 VALIDATION_ERROR`).
@@ -921,7 +921,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
   - Only **submitted** quizzes count as attempts; `avg_score` is the mean of `score / total_questions` per day and overall, rounded to 3 decimals. Days with no attempts may be returned as zero-attempt entries or omitted — clients must handle both.
 
-### 6.5 GET `/api/v1/quiz/{quiz_id}` (Quiz Detail & Review — BE-22)
+### 6.5 GET `/api/v1/quiz/{quiz_id}` (Quiz Detail & Review — BE-22, **implemented 2026-12-03**)
 - **Description**: Retrieve one quiz with its questions, the user's submitted answers (if any) and the per-question review/explanations. For an unsubmitted quiz, answers/explanations remain hidden (same contract as §6.1) and `is_submitted: false` is returned.
 - **Auth**: Required (owner only; other users' quizzes return `404 QUIZ_NOT_FOUND`, not `403`)
 - **Not found**: `404 QUIZ_NOT_FOUND` when the quiz does not exist, was tombstoned, or was an ephemeral Privacy-Mode quiz whose Redis entry expired (30-minute TTL) — see §6.2.

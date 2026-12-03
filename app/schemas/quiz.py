@@ -9,6 +9,7 @@ class QuizGenerateRequest(PageSource):
     """Create a source-grounded quiz with hidden answer keys."""
 
     page_text: str = Field(min_length=1)
+    page_title: PostgresText | None = Field(None, min_length=1, max_length=500)
     bypass_protection: bool = False
 
     @field_validator("page_text")

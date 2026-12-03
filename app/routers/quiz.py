@@ -1,8 +1,10 @@
 """Comprehension generation and single-attempt grading routes."""
 
+import datetime
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.core.auth import Principal, get_current_user
 from app.schemas.quiz import QuizGenerateRequest, QuizSubmitRequest
@@ -27,3 +29,38 @@ async def submit(
 ) -> dict:
     """Grade exactly one attempt for an owned quiz."""
     return await quiz_service.submit(current, quiz_id, data)
+
+
+@router.get("")
+async def history(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    start: datetime.date | None = Query(None, alias="from"),
+    end: datetime.date | None = Query(None, alias="to"),
+    domain: str | None = Query(None, min_length=1, max_length=255),
+    status: Literal["submitted", "unsubmitted", "all"] = "all",
+    current: Principal = Depends(get_current_user),
+) -> dict:
+    """Paginated persistent quiz history (BE-22, endpoints §6.3)."""
+    return await quiz_service.history(
+        current, page, page_size, start, end, domain, status
+    )
+
+
+@router.get("/stats")
+async def stats(
+    start: datetime.date = Query(..., alias="from"),
+    end: datetime.date = Query(..., alias="to"),
+    current: Principal = Depends(get_current_user),
+) -> dict:
+    """Daily submitted-only quiz aggregates (BE-22, endpoints §6.4)."""
+    return await quiz_service.stats(current, start, end)
+
+
+@router.get("/{quiz_id}")
+async def detail(
+    quiz_id: UUID,
+    current: Principal = Depends(get_current_user),
+) -> dict:
+    """Owner-only quiz detail with post-submission review (BE-22, §6.5)."""
+    return await quiz_service.detail(current, quiz_id)
