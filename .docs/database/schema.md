@@ -81,7 +81,7 @@ User-level configuration, accessibility profile, proactive assistance, and priva
 | `default_provider` | `VARCHAR(50)` | YES | `'gemini'` | Default AI provider; nullable since `0004_nullable_default_provider` (implemented 2026-11-29) so `DELETE /api-keys/{provider}` (endpoints §4.3) can reset a matching default to NULL |
 | `default_model` | `VARCHAR(100)` | NO | `'gemini-1.5-flash'` | Default AI model name |
 | `target_language` | `VARCHAR(10)` | NO | `'vi'` | Preferred translation language; one of `vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es` |
-| `ui_language` | `VARCHAR(10)` | NO | `'vi'` | Extension UI language: `vi` or `en`; governs interface text only, separate from translation (planned — BE-21 column and enum validation; migration `0007` not yet implemented) |
+| `ui_language` | `VARCHAR(10)` | NO | `'vi'` | Extension UI language: `vi` or `en`; governs interface text only, separate from translation (Live — BE-21, migration `0007_add_ui_language`) |
 | `explanation_level` | `VARCHAR(20)` | NO | `'standard'` | `simple`, `standard`, `expert` |
 | `accessibility_profile` | `JSONB` | NO | `'{"dyslexia_font": false, "font_size_delta": 0, "line_spacing": 1.5, "bionic_reading": false, "high_contrast": false}'` | Accessibility & page styling preferences (BG-06, BR-11) |
 | `proactive_assistance_enabled`| `BOOLEAN` | NO | `TRUE` | Whether to suggest tips on reading slowdowns (Feature G) |

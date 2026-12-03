@@ -40,6 +40,9 @@ class UserSetting(Identity, Updated, Base):
     target_language: Mapped[str] = mapped_column(
         String(10), default="vi", server_default="vi"
     )
+    ui_language: Mapped[str] = mapped_column(
+        String(10), default="vi", server_default="vi"
+    )
     explanation_level: Mapped[str] = mapped_column(
         String(20), default="standard", server_default="standard"
     )

@@ -351,7 +351,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-- **Status**: the `personalization_consent` field in this response is planned — **BE-23**; the `ui_language` field (column + enum validation) is planned — **BE-21**; neither is implemented yet.
+- **Status**: the `personalization_consent` field in this response is planned — **BE-23**; the `ui_language` field (column + enum validation) is **Live since BE-21**.
 
 ### 3.4 PATCH `/api/v1/users/me/settings`
 - **Description**: Update user preferences or accessibility settings. Requires optimistic version lock.
@@ -370,8 +370,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - Takes effect immediately: the flag is re-read under the user row lock before any personalization use (ISSUE-015 pattern, ADR-017).
   - The field is part of the synchronized `settings` entity (§8), so revocation propagates to all devices.
 - Domain blacklist matching normalizes hosts and patterns to IDNA and strips the DNS root dot after conversion. Unicode root-dot forms U+3002 / U+FF0E / U+FF61 cannot bypass a blocked hostname; wildcard semantics are preserved. `blacklisted_domains` accepts at most **100 entries**, each a hostname pattern of at most 255 characters without `/` or `:` — violations return `422 VALIDATION_ERROR`.
-- **Status**: the `400 UNSUPPORTED_LANGUAGE` validation for `ui_language`/`target_language` is planned — BE-21; not yet implemented. The `409 SETTINGS_VERSION_CONFLICT` and `400 INVALID_PROVIDER_MODEL_PAIR` codes are planned — BE-32; the current implementation returns `409 SYNC_CONFLICT` for a stale settings version.
-- **Error codes**: `409 SETTINGS_VERSION_CONFLICT` (stale `version`), `400 INVALID_PROVIDER_MODEL_PAIR` (`default_model` not in `default_provider`'s set), `400 UNSUPPORTED_LANGUAGE` (planned — BE-21), `400 UNSUPPORTED_PROVIDER`, `422 VALIDATION_ERROR` (missing `version`, wrong types, NUL/invalid text).
+- **Status**: the `400 UNSUPPORTED_LANGUAGE` validation for `ui_language`/`target_language` is **Live since BE-21**. The `409 SETTINGS_VERSION_CONFLICT` and `400 INVALID_PROVIDER_MODEL_PAIR` codes are planned — BE-32; the current implementation returns `409 SYNC_CONFLICT` for a stale settings version.
+- **Error codes**: `409 SETTINGS_VERSION_CONFLICT` (stale `version`), `400 INVALID_PROVIDER_MODEL_PAIR` (`default_model` not in `default_provider`'s set), `400 UNSUPPORTED_LANGUAGE` (Live — BE-21), `400 UNSUPPORTED_PROVIDER`, `422 VALIDATION_ERROR` (missing `version`, wrong types, NUL/invalid text).
 - **Response**: `200 OK` (Updated settings object with incremented version)
   ```json
   {
@@ -398,7 +398,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     }
   }
   ```
-  Shape per `UserSettingResponse` in `app/schemas/responses.py`; the planned `ui_language`/`personalization_consent` fields (§3.3 status) are added by BE-21/BE-23.
+  Shape per `UserSettingResponse` in `app/schemas/responses.py`; `ui_language` is **Live since BE-21**; `personalization_consent` is added by BE-23.
 
 ### 3.5 PATCH `/api/v1/users/me` (Profile & Email Change — BE-19, **implemented 2026-11-29**)
 - **Description**: Update profile fields. `full_name` (display name) is a simple write. Changing `email` is a verified transition:
@@ -634,7 +634,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Headers**: `Accept: text/event-stream`
 - **Language & Translation Behavior**:
   - `target_language` is optional and per-request: when supplied for `task: "translate"` it overrides the user's `target_language` setting for this request only; when omitted, the stored settings value is the fallback. The user's settings value is never modified by a per-request override.
-  - Supplied `target_language` values are validated against the same supported set as settings (`vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es`); an unsupported value returns `400 UNSUPPORTED_LANGUAGE` before any LLM dispatch. There is no `source_language` parameter: the source language is auto-detected from the submitted text by the model. (Validation of the 8 supported languages here is planned — BE-21; not yet implemented.)
+  - Supplied `target_language` values are validated against the same supported set as settings (`vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es`); an unsupported value returns `400 UNSUPPORTED_LANGUAGE` before any LLM dispatch. There is no `source_language` parameter: the source language is auto-detected from the submitted text by the model. (Validation of the 8 supported languages here is **Live since BE-21**.)
   - The translate task is prompt-level behavior: the system prompt instructs the model to **translate AND explain the meaning of domain/technical terms in context** (BR-05). The response remains a plain streamed text answer (`event: token`) — no separate terminology payload, schema or endpoint is involved.
 - **Tab Context & Isolation**:
   - If `conversation_id` is supplied, server verifies ownership, active session binding and that the conversation is not soft-deleted. For an existing standard-mode conversation, both stored and requested `reading_session_id` must be non-null and equal; two null values do not constitute a binding. Otherwise return `400 TAB_CONTEXT_MISMATCH` before writing a message or acquiring a stream slot.
