@@ -62,12 +62,19 @@ Revisions are implemented in `alembic/versions/0001_initial_schema_create_all_tw
 - **Status**: Implemented — `0005_email_verification_tokens` shipped with BE-19, `0006_add_usage_daily` shipped with BE-20 (revision ids shortened to fit the `alembic_version` varchar(32)); both verified with `upgrade head` / `downgrade -1` / `upgrade head`.
 
 
-## Planned — Language settings, personalization consent and quiz history (BE-21 / BE-22 / BE-23, NOT yet implemented)
+## Implemented — `0007_add_ui_language` (BE-21, 2026-12-03)
 
-- **Revision**: `0007_language_consent_and_quiz_history`, following `0006_add_usage_daily`. Ordering only requires `0001`; it can be generated after `0005`/`0006` regardless of which of those lands first.
-- **Design**: Fully additive — two nullable-safe columns on `user_settings` (`ui_language VARCHAR(10) NOT NULL DEFAULT 'vi'`, `personalization_consent BOOLEAN NOT NULL DEFAULT FALSE`), two nullable columns on `quiz_records` (`submitted_at TIMESTAMPTZ NULL`, `page_title VARCHAR(500) NULL`), and one B-tree index on `quiz_records` (`(user_id, score)` for stats aggregates — the `(user_id, created_at)` history index already exists from `0001_initial_schema`). No data backfill: existing rows take the defaults/NULLs, and `total_questions` stays derived from `questions_payload` JSONB. No whitelist or new domain table is introduced (domain blacklist remains the only domain-level control).
+- **Revision**: `0007_add_ui_language`, following `0006_add_usage_daily`.
+- **Design**: Adds `ui_language VARCHAR(10) NOT NULL DEFAULT 'vi'` to `user_settings` — the extension UI language (`vi`/`en`), intentionally separate from the `target_language` translation setting. No other schema change; `personalization_consent` (BE-23) and `quiz_records` history columns (BE-22) will ship in their own follow-up migrations. No data backfill: existing rows take the `'vi'` default.
+- **Status**: Implemented — verified with `upgrade head` / `downgrade -1` / `upgrade head`.
+
+
+## Planned — Personalization consent and quiz history (BE-22 / BE-23, NOT yet implemented)
+
+- **Revision**: a follow-up revision after `0007_add_ui_language`. Ordering only requires `0001`; it can be generated after `0005`/`0006`/`0007` regardless of which of those lands first.
+- **Design**: Fully additive — one nullable-safe column on `user_settings` (`personalization_consent BOOLEAN NOT NULL DEFAULT FALSE`), two nullable columns on `quiz_records` (`submitted_at TIMESTAMPTZ NULL`, `page_title VARCHAR(500) NULL`), and one B-tree index on `quiz_records` (`(user_id, score)` for stats aggregates — the `(user_id, created_at)` history index already exists from `0001_initial_schema`). No data backfill: existing rows take the defaults/NULLs, and `total_questions` stays derived from `questions_payload` JSONB. No whitelist or new domain table is introduced (domain blacklist remains the only domain-level control).
 - **Application**: Generate with `alembic revision --autogenerate` after updating the ORM models, review the generated file, and apply with `alembic upgrade head`. Downgrade drops only the added columns/indexes and must be tested with `alembic downgrade -1` before application.
-- **Status**: Documented contract only. No migration file exists yet; see `.docs/development/tasks.md` (BE-21, BE-22, BE-23) and ADR-017.
+- **Status**: Documented contract only; see `.docs/development/tasks.md` (BE-22, BE-23) and ADR-017.
 
 
 ## Planned — Drop `reading_history.is_bookmarked` (BE-26, NOT yet implemented)

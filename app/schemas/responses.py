@@ -90,6 +90,7 @@ class UserSettingResponse(PublicModel):
     default_provider: str | None
     default_model: str
     target_language: str
+    ui_language: str
     explanation_level: str
     accessibility_profile: dict
     proactive_assistance_enabled: bool

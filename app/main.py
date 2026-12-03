@@ -124,9 +124,26 @@ async def validation_error(
             ),
             None,
         )
+        language_error = next(
+            (
+                e
+                for e in errors
+                if e["type"] == "literal_error"
+                and e["loc"][-1:] in [("ui_language",), ("target_language",)]
+                and isinstance(e.get("input"), str)
+            ),
+            None,
+        )
         if request.url.path.rstrip("/") == "/api/v1/sync/push" and mutation_error:
             selected = mutation_error
             status, code, detail = 400, "INVALID_SYNC_MUTATION", "Invalid sync mutation"
+        elif language_error:
+            selected = language_error
+            status, code, detail = (
+                400,
+                "UNSUPPORTED_LANGUAGE",
+                "Language is not supported",
+            )
         elif provider_error:
             selected = provider_error
             status, code, detail = (

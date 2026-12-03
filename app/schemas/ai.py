@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import Field, field_validator, model_validator
 
 from app.schemas.common import PageSource, PostgresText, Provider, RequestModel, utf8
+from app.schemas.user import TargetLanguage
 
 
 class EphemeralTurn(RequestModel):
@@ -19,7 +20,7 @@ class AiStreamRequest(PageSource):
     """One tab-isolated explain/summarize/translate/simplify/chat operation."""
 
     task: Literal["explain", "summarize", "translate", "simplify", "chat"]
-    target_language: str | None = Field(None, pattern=r"^[a-z]{2}$")
+    target_language: TargetLanguage | None = None
     conversation_id: UUID | None = None
     reading_session_id: UUID | None = None
     tab_id: int | None = None

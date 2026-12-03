@@ -26,6 +26,7 @@ SETTINGS_FIELDS = (
     "default_provider",
     "default_model",
     "target_language",
+    "ui_language",
     "explanation_level",
     "accessibility_profile",
     "proactive_assistance_enabled",

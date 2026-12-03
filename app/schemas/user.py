@@ -14,6 +14,11 @@ from app.schemas.common import (
     validate_bcrypt_password,
 )
 
+UI_LANGUAGES = ("vi", "en")
+TARGET_LANGUAGES = ("vi", "en", "ja", "zh", "ko", "fr", "de", "es")
+UiLanguage = Literal["vi", "en"]
+TargetLanguage = Literal["vi", "en", "ja", "zh", "ko", "fr", "de", "es"]
+
 
 class AccessibilityProfileSchema(RequestModel):
     """Supported page accessibility preferences."""
@@ -31,7 +36,8 @@ class UserSettingUpdateRequest(RequestModel):
     version: int = Field(ge=1)
     default_provider: Provider | None = None
     default_model: PostgresText | None = Field(None, min_length=1, max_length=100)
-    target_language: str | None = Field(None, pattern=r"^[a-z]{2}$")
+    target_language: TargetLanguage | None = None
+    ui_language: UiLanguage | None = None
     explanation_level: Literal["simple", "standard", "expert"] | None = None
     accessibility_profile: AccessibilityProfileSchema | None = None
     proactive_assistance_enabled: bool | None = None
