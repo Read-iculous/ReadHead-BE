@@ -556,3 +556,147 @@ async def test_real_public_auth_ip_window_cannot_be_bypassed_with_other_tokens(
     assert statuses == [422, 429, 429]
     key = f"rate:auth:{hashlib.sha256(address.encode()).hexdigest()}:{timestamp // 60}"
     assert await system.cache.get(key) == "3"
+
+
+# ---------------------------------------------------------------------------
+# BE-28: GET /reading/history from/to/domain filters (section 7.5)
+# ---------------------------------------------------------------------------
+
+
+async def seed_history(
+    system, account: dict, visited_at, page_url: str, title: str = "T"
+) -> None:
+    """Insert one reading-history row with an explicit visit timestamp."""
+    from app.models.reading_history import ReadingHistory
+
+    async with system.db() as db:
+        db.add(
+            ReadingHistory(
+                id=uuid4(),
+                user_id=UUID(account["id"]),
+                page_url=page_url,
+                page_title=title,
+                reading_time_seconds=15,
+                visited_at=visited_at,
+            )
+        )
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_history_date_domain_filters_compose_and_bound_inclusively(
+    system,
+) -> None:
+    """from/to are inclusive UTC bounds; domain composes under AND."""
+    from datetime import datetime, timedelta, timezone
+
+    account = await system.account()
+    other = await system.account()
+    day = datetime(2026, 3, 10, tzinfo=timezone.utc)
+    # Boundary rows: exactly 00:00 of `from` and last instant before `to`.
+    await seed_history(
+        system,
+        account,
+        datetime(2026, 3, 10, 0, 0, 0, tzinfo=timezone.utc),
+        "https://docs.example.com/start",
+        "Start",
+    )
+    await seed_history(
+        system,
+        account,
+        datetime(2026, 3, 12, 23, 59, 59, tzinfo=timezone.utc),
+        "https://shop.example.com/end",
+        "End",
+    )
+    # Out-of-range rows: one day before and one day after.
+    await seed_history(
+        system,
+        account,
+        datetime(2026, 3, 9, 12, 0, 0, tzinfo=timezone.utc),
+        "https://docs.example.com/early",
+        "Early",
+    )
+    await seed_history(
+        system,
+        account,
+        datetime(2026, 3, 13, 0, 0, 0, tzinfo=timezone.utc),
+        "https://docs.example.com/late",
+        "Late",
+    )
+    # Another user's row inside the range must never appear.
+    await seed_history(
+        system,
+        other,
+        datetime(2026, 3, 11, 8, 0, 0, tzinfo=timezone.utc),
+        "https://docs.example.com/foreign",
+        "Foreign",
+    )
+
+    def fmt(dt: datetime) -> str:
+        return dt.date().isoformat()
+
+    # T2: inclusive bounds, exclusive upper edge, scoped to the caller.
+    ranged = await system.http.get(
+        "/api/v1/reading/history",
+        headers=account["headers"],
+        params={"from": fmt(day), "to": fmt(day + timedelta(days=2))},
+    )
+    assert ranged.status_code == 200
+    data = ranged.json()["data"]
+    assert data["total"] == 2
+    titles = {item["page_title"] for item in data["items"]}
+    assert titles == {"Start", "End"}
+
+    # T3: single-day range returns only that day's rows.
+    single = await system.http.get(
+        "/api/v1/reading/history",
+        headers=account["headers"],
+        params={"from": fmt(day), "to": fmt(day)},
+    )
+    assert single.json()["data"]["total"] == 1
+    assert single.json()["data"]["items"][0]["page_title"] == "Start"
+
+    # T8: case-insensitive domain; sub.example matches base substring.
+    for query in ("Shop.Example.COM", "shop.example.com"):
+        domained = await system.http.get(
+            "/api/v1/reading/history",
+            headers=account["headers"],
+            params={"domain": query},
+        )
+        assert domained.json()["data"]["total"] == 1
+        assert domained.json()["data"]["items"][0]["page_url"] == (
+            "https://shop.example.com/end"
+        )
+
+    # T11/T12: AND composition with search plus pagination counters.
+    combined = await system.http.get(
+        "/api/v1/reading/history",
+        headers=account["headers"],
+        params={
+            "from": fmt(day),
+            "to": fmt(day + timedelta(days=2)),
+            "domain": "example.com",
+            "search": "Start",
+        },
+    )
+    assert combined.status_code == 200
+    data = combined.json()["data"]
+    assert data["total"] == 1
+    assert data["page"] == 1
+    assert data["items"][0]["page_title"] == "Start"
+    # Pagination counters reflect the filtered set.
+    paged = await system.http.get(
+        "/api/v1/reading/history",
+        headers=account["headers"],
+        params={"from": fmt(day), "to": fmt(day + timedelta(days=2)), "page_size": 1},
+    )
+    paged_data = paged.json()["data"]
+    assert paged_data["total"] == 2
+    assert paged_data["total_pages"] == 2
+    assert len(paged_data["items"]) == 1
+
+    # T1: no filters keeps the unfiltered behavior (all four own rows).
+    plain = await system.http.get(
+        "/api/v1/reading/history", headers=account["headers"]
+    )
+    assert plain.json()["data"]["total"] == 4

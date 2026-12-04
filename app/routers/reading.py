@@ -50,10 +50,15 @@ async def history(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     search: PostgresText | None = Query(None, max_length=255),
+    from_: date | None = Query(None, alias="from"),
+    to: date | None = Query(None, alias="to"),
+    domain: str | None = Query(None, min_length=1, max_length=255),
     current: Principal = Depends(get_current_user),
 ) -> dict:
-    """Read paginated visit logs."""
-    return await reading_service.list_history(current, page, page_size, search)
+    """Read paginated visit logs with optional BE-28 filters (§7.5)."""
+    return await reading_service.list_history(
+        current, page, page_size, search, from_, to, domain
+    )
 
 
 @router.get(
