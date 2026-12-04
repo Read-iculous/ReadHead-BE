@@ -58,6 +58,10 @@ All environment variables are loaded and validated at startup using Pydantic Set
 | `EXPORT_SIZE_WARNING_BYTES` | No | `52428800` | Serialized-bundle size threshold (50 MB) above which the `GET /users/me/export` bundle includes a `size_warning` advising file download instead of inline rendering (endpoints §3.7) |
 | `EXPORT_REQUESTS_PER_MINUTE` | No | `5` | Dedicated per-user export cap applied inside `GET /users/me/export` on top of the general API bucket; exceeding it returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After` (endpoints §3.7) |
 | `HIGHLIGHT_MAX_PER_PAGE` | No | `200` | Maximum non-deleted highlights per `page_url` enforced by `POST /reading/highlights`; exceeding returns `422 VALIDATION_ERROR` with `field="page_url"` (endpoints §7.7; Live since BE-26) |
+| `AUDIT_RETENTION_DAYS` | No | `90` | Default retention window for `purge-audit-logs` (`python -m app.cli.maintenance`; ADR-020, deployment.md §8) |
+| `TELEMETRY_RETENTION_DAYS` | No | `31` | Default retention window for `purge-telemetry-buckets` (minute-bucket keys; deployment.md §8) |
+| `TOKEN_GRACE_DAYS` | No | `7` | Grace window before consumed email-verification/reset tokens are purged (deployment.md §8) |
+| `MAINTENANCE_BATCH_SIZE` | No | `5000` | Rows deleted per bounded batch transaction in every maintenance job (deployment.md §8) |
 
 > **Note**: the insight and export variables are **defined in `app/core/config.py` since BE-24/BE-25** (2026-12-04).
 

@@ -74,3 +74,24 @@ Per `.docs/knowledge/known-issues.md` ISSUE-038, the following are **deployment 
 - **Request body size (413)**: configure a total body-size limit at the reverse proxy (`client_max_body_size` on nginx or equivalent) so oversized payloads are rejected with `413` before reaching ASGI. The application bounds per-field sizes only; a full-body 413 guard does not exist in app code.
 - **Proxy headers**: run Uvicorn with `--proxy-headers --forwarded-allow-ips=<trusted proxies>` (Dockerfile command or uvicorn config) so public auth rate limiting uses the real client address instead of the proxy's IP — without this, every client shares one rate bucket.
 - **WAF / network-layer filtering**: volumetric DDoS and similar network-layer attacks are outside the in-process/Redis limiter's reach; consider a CDN/WAF or infrastructure-level filtering. This is a deployment-layer decision and remains outside the application boundary.
+
+
+## 8. Maintenance Jobs Cron Runbook (BE-30, ADR-020)
+
+Three idempotent bounded-batch cleanup jobs ship in `app/cli/maintenance.py`. Each deletes only rows past its documented threshold, never holds a transaction longer than one batch (default 5,000 rows per statement via `ctid` subselects), and is **safe to re-run** - a second immediate run affects 0 rows. All commands run from the backend image/container with the normal `DATABASE_URL`/`REDIS_URL` environment.
+
+| Job | Command | Policy | Suggested cron (off-peak) |
+|---|---|---|---|
+| Expired email tokens | `python -m app.cli.maintenance purge-email-tokens` | Deletes rows past `expires_at`, plus consumed rows older than the 7-day grace window | Daily 03:30 UTC |
+| Admin audit trail | `python -m app.cli.maintenance purge-audit-logs` | Deletes `admin_audit_logs` rows older than **90 days** (ADR-020) | Daily 03:40 UTC |
+| Telemetry buckets | `python -m app.cli.maintenance purge-telemetry-buckets` | Deletes `metrics:{minute}` Redis keys older than **31 days** (the middleware TTL is the primary mechanism; this sweep corrects drift) | Daily 03:50 UTC |
+| Everything | `python -m app.cli.maintenance all` | Runs all three with their default windows | Alternative single daily entry, 04:00 UTC |
+
+- **Flags**: `--retention-days` (audit default 90, telemetry default 31), `--grace-days` (consumed-token grace, default 7), `--batch-size` (default 5,000; `MAINTENANCE_BATCH_SIZE`, `AUDIT_RETENTION_DAYS`, `TELEMETRY_RETENTION_DAYS`, `TOKEN_GRACE_DAYS` environment variables provide the defaults). Each run prints one `rows affected` / `keys affected` line per job - capture it in the scheduler log.
+- **Example crontab** (inside the backend container's host or a scheduler sidecar):
+  ```
+  30 3 * * * docker compose -f /srv/readhead/compose.yaml exec -T backend python -m app.cli.maintenance purge-email-tokens
+  40 3 * * * docker compose -f /srv/readhead/compose.yaml exec -T backend python -m app.cli.maintenance purge-audit-logs
+  50 3 * * * docker compose -f /srv/readhead/compose.yaml exec -T backend python -m app.cli.maintenance purge-telemetry-buckets
+  ```
+- **Idempotency & load**: jobs delete only past-threshold rows in bounded batches, so concurrent request-path queries are never blocked beyond a single batch transaction. Overlapping schedule entries (or a missed run followed by a catch-up run) are harmless.
