@@ -121,7 +121,7 @@ async def update_settings(principal: Principal, data: UserSettingUpdateRequest) 
         if row.version != data.version:
             raise AppException(
                 409,
-                "SYNC_CONFLICT",
+                "SETTINGS_VERSION_CONFLICT",
                 "Settings were changed on another device",
                 server_record=public(row, SETTINGS_FIELDS),
                 client_version=data.version,

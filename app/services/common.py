@@ -133,7 +133,7 @@ def parse_utc_range(start, end) -> tuple:
 
 def settings_values(row: UserSetting, values: dict) -> dict:
     """Normalize settings mutations identically for PATCH and sync push."""
-    from app.core.ai.factory import DEFAULT_MODELS
+    from app.core.ai.factory import DEFAULT_MODELS, SUPPORTED_MODELS
 
     values = values.copy()
     if (
@@ -142,6 +142,20 @@ def settings_values(row: UserSetting, values: dict) -> dict:
         and "default_model" not in values
     ):
         values["default_model"] = DEFAULT_MODELS[values["default_provider"]]
+    # BE-32 (endpoints 3.4): the resulting provider/model pair must belong
+    # to the provider's whitelist; a mismatched model is rejected before
+    # any write, identically for PATCH and sync push.
+    provider = values.get("default_provider", row.default_provider)
+    model = values.get("default_model", row.default_model)
+    if provider is not None and model is not None and model not in SUPPORTED_MODELS.get(
+        provider, set()
+    ):
+        raise AppException(
+            400,
+            "INVALID_PROVIDER_MODEL_PAIR",
+            "Model is not supported by this provider",
+            "default_model",
+        )
     if "accessibility_profile" in values:
         values["accessibility_profile"] = {
             **row.accessibility_profile,

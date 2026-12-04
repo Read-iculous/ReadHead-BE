@@ -556,8 +556,11 @@ async def logout(principal: Principal, raw: str) -> None:
     if claims["sub"] != str(principal.user_id) or claims["sid"] != str(
         principal.session_id
     ):
+        # BE-32 (endpoints 2.6): a decodable token bound to another session
+        # is a uniform anti-enumeration 401 — it reveals nothing about the
+        # other session's existence or state.
         raise AppException(
-            403, "FORBIDDEN_RESOURCE", "Token belongs to a different session"
+            401, "REFRESH_TOKEN_MISMATCH", "Token belongs to a different session"
         )
     async with transaction() as db:
         row = await db.scalar(

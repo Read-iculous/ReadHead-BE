@@ -100,9 +100,17 @@ async def generate(principal: Principal, data: QuizGenerateRequest) -> dict:
 def grade(questions: list[dict], answers: dict) -> dict:
     """Validate every question/option and produce deterministic review feedback."""
     expected = {str(q["question_id"]) for q in questions}
-    if set(answers) != expected or any(
-        type(v) is not int or not 0 <= v < 4 for v in answers.values()
-    ):
+    # BE-32 (endpoints 6.2): the answer set must map exactly the generated
+    # questions — missing/extra/foreign question IDs are a distinct
+    # `INVALID_ANSWER_SET` from per-value type/range violations.
+    if set(answers) != expected:
+        raise AppException(
+            422,
+            "INVALID_ANSWER_SET",
+            "Submit exactly one answer for every question of this quiz",
+            "answers",
+        )
+    if any(type(v) is not int or not 0 <= v < 4 for v in answers.values()):
         raise AppException(
             422,
             "VALIDATION_ERROR",
