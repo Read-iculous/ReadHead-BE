@@ -232,8 +232,8 @@
 
 ---
 
-## ADR-018: Comprehension Insights — Rule-Based, On-The-Fly Aggregates (docs complete; NOT implemented — BE-24)
-- **Status**: Accepted (docs complete; NOT implemented)
+## ADR-018: Comprehension Insights — Rule-Based, On-The-Fly Aggregates (implemented — BE-24)
+- **Status**: Accepted (implemented 2026-12-04)
 - **Context**: The product wants a second-tier "Comprehension Insight" (Tầng 2) that tells users which domains they struggle with and lets proactive assistance adapt accordingly. A dedicated insight table or an ML pipeline would add schema, retention and privacy costs disproportionate to an MVP, and `messages` lacks a `task` column to attribute assistance requests precisely.
 - **Decision**:
   1. **On-the-fly aggregation, no new tables, no ML**: Insights are computed per `(user, domain)` at request time from `quiz_records` (quiz scores/trend) and `messages`⋈`conversations` (user-turn assistance frequency). `reading_history` dwell time is only a secondary corroborating signal — it never raises the difficulty signal alone (false-positive guard). Deleting the underlying data resets signals automatically because nothing is cached or materialized.

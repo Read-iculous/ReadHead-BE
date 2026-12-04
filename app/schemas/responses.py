@@ -121,6 +121,51 @@ class UsageResponse(PublicModel):
     items: list[UsageItemResponse]
 
 
+class TopDomainResponse(PublicModel):
+    """One host-normalized visit aggregate row (BE-24, endpoints §7.10)."""
+
+    domain: str
+    visits: int
+    reading_time_seconds: int
+
+
+class RecentVisitResponse(PublicModel):
+    """One latest visit inside the requested range (BE-24, endpoints §7.10)."""
+
+    id: UUID
+    page_url: str
+    page_title: str | None
+    reading_time_seconds: int
+    visited_at: datetime
+
+
+class ReadingStatsResponse(PublicModel):
+    """On-the-fly reading statistics for a bounded date range (BE-24)."""
+
+    articles_count: int
+    total_reading_time_seconds: int
+    top_domains: list[TopDomainResponse]
+    recent: list[RecentVisitResponse]
+
+
+class DomainInsightResponse(PublicModel):
+    """One rule-based per-domain comprehension insight (BE-24, §3.8, ADR-018)."""
+
+    domain: str
+    avg_quiz_score: float | None
+    quiz_trend: Literal["improving", "stable", "declining"]
+    assist_request_rate: float
+    difficulty_signal: Literal["none", "low", "medium", "high"]
+    sample_size: int
+    has_sufficient_data: bool
+
+
+class ReadingInsightsResponse(PublicModel):
+    """Envelope payload of per-domain insight items (BE-24, endpoints §3.8)."""
+
+    items: list[DomainInsightResponse]
+
+
 class ConversationResponse(PublicModel):
     """Owned conversation metadata, never loaded ORM relationships."""
 

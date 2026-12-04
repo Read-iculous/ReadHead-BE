@@ -16,7 +16,7 @@ from app.core.security import utcnow
 from app.models.quiz import QuizRecord
 from app.schemas.quiz import GeneratedQuiz, QuizGenerateRequest, QuizSubmitRequest
 from app.services.ai_service import complete_source
-from app.services.common import lock_user, settings_for
+from app.services.common import lock_user, parse_utc_range, settings_for
 
 
 async def generate(principal: Principal, data: QuizGenerateRequest) -> dict:
@@ -188,19 +188,6 @@ def _history_item(row: QuizRecord) -> dict:
     )
 
 
-def _parse_range(start, end) -> tuple:
-    """Validate required UTC date bounds and enforce the 366-day ceiling."""
-    if start is None or end is None:
-        raise AppException(422, "VALIDATION_ERROR", "Both from and to are required")
-    if end < start:
-        raise AppException(422, "VALIDATION_ERROR", "to must not precede from")
-    if (end - start).days > 366:
-        raise AppException(
-            422, "VALIDATION_ERROR", "Date range must not exceed 366 days"
-        )
-    return start, end
-
-
 async def history(
     principal: Principal,
     page: int,
@@ -216,7 +203,7 @@ async def history(
             422, "VALIDATION_ERROR", "from and to must be supplied together"
         )
     if start is not None:
-        start, end = _parse_range(start, end)
+        start, end = parse_utc_range(start, end)
         start_filter = datetime.combine(start, time.min, tzinfo=timezone.utc)
         end_filter = (
             start_filter + (end - start).days * timedelta(days=1) + timedelta(days=1)
@@ -274,7 +261,7 @@ async def history(
 
 async def stats(principal: Principal, start, end) -> dict:
     """Daily submitted-only aggregates for the dashboard chart."""
-    start, end = _parse_range(start, end)
+    start, end = parse_utc_range(start, end)
     day = func.date(func.timezone("UTC", QuizRecord.created_at)).label("day")
     ratio = QuizRecord.score.cast(Float) / func.jsonb_array_length(
         QuizRecord.questions_payload

@@ -1,5 +1,6 @@
 """Reading logs and explicit saved highlights with privacy and sync semantics."""
 
+from datetime import datetime, time, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
@@ -18,6 +19,7 @@ from app.services.common import (
     lock_user,
     owned,
     paginate,
+    parse_utc_range,
     settings_for,
     sync_stamp,
 )
@@ -56,6 +58,72 @@ async def list_history(
             page,
             page_size,
         )
+
+
+async def history_stats(principal: Principal, start, end) -> dict:
+    """On-the-fly visit aggregates for a bounded range; no stats table (BE-24)."""
+    from urllib.parse import urlsplit
+
+    from app.core.config import get_settings
+    from app.core.privacy.domain_filter import normalize_domain
+
+    start, end = parse_utc_range(start, end)
+    lower = datetime.combine(start, time.min, tzinfo=timezone.utc)
+    upper = lower + (end - start).days * timedelta(days=1) + timedelta(days=1)
+    async with transaction() as db:
+        rows = (
+            await db.execute(
+                select(
+                    ReadingHistory.id,
+                    ReadingHistory.page_url,
+                    ReadingHistory.page_title,
+                    ReadingHistory.reading_time_seconds,
+                    ReadingHistory.visited_at,
+                )
+                .where(
+                    ReadingHistory.user_id == principal.user_id,
+                    ReadingHistory.visited_at >= lower,
+                    ReadingHistory.visited_at < upper,
+                )
+                .order_by(ReadingHistory.visited_at.desc(), ReadingHistory.id.desc())
+            )
+        ).all()
+    settings = get_settings()
+    visits: dict[str, list[int]] = {}
+    for row in rows:
+        host = urlsplit(row.page_url).hostname or ""
+        try:
+            domain = normalize_domain(host)
+        except UnicodeError:
+            domain = host
+        bucket = visits.setdefault(domain, [0, 0])
+        bucket[0] += 1
+        bucket[1] += row.reading_time_seconds
+    top = sorted(visits.items(), key=lambda item: (-item[1][0], item[0]))[
+        : settings.insight_top_domains
+    ]
+    return dict(
+        data=dict(
+            articles_count=len(rows),
+            total_reading_time_seconds=sum(
+                row.reading_time_seconds for row in rows
+            ),
+            top_domains=[
+                dict(domain=domain, visits=visits_, reading_time_seconds=seconds)
+                for domain, (visits_, seconds) in top
+            ],
+            recent=[
+                dict(
+                    id=row.id,
+                    page_url=row.page_url,
+                    page_title=row.page_title,
+                    reading_time_seconds=row.reading_time_seconds,
+                    visited_at=row.visited_at,
+                )
+                for row in rows[: settings.insight_recent_limit]
+            ],
+        )
+    )
 
 
 async def clear_history(principal: Principal) -> None:

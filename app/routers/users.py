@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from app.core.auth import Principal, get_current_user
 from app.schemas.responses import (
     Envelope,
+    ReadingInsightsResponse,
     UsageResponse,
     UserResponse,
     UserSettingResponse,
@@ -18,7 +19,7 @@ from app.schemas.user import (
     UserSettingUpdateRequest,
     UserUpdateRequest,
 )
-from app.services import user_service
+from app.services import insight_service, user_service
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -65,6 +66,20 @@ async def delete_account(
     """Delete the account after explicit confirmation."""
     await user_service.delete_account(current, data)
     return Response(status_code=204)
+
+
+@router.get(
+    "/me/reading-insights",
+    response_model=Envelope[ReadingInsightsResponse],
+    response_model_exclude_none=False,
+)
+async def reading_insights(
+    from_: date | None = Query(None, alias="from"),
+    to: date | None = None,
+    current: Principal = Depends(get_current_user),
+) -> dict:
+    """Read rule-based per-domain comprehension insights (BE-24, ADR-018)."""
+    return await insight_service.reading_insights(current, from_, to)
 
 
 @router.get(

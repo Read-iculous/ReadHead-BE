@@ -88,6 +88,45 @@ async def proactive_mark(uid: str, paragraph_hash: str, ttl: int) -> None:
         pass
 
 
+async def insight_dismissed(uid: str, domain: str) -> bool:
+    """True when insight enrichment for this domain was dismissed within 24h."""
+    try:
+        return bool(await client.get(f"insight_dismissed:{uid}:{domain}"))
+    except RedisError:
+        return False
+
+
+async def insight_mark_dismissed(uid: str, domain: str, ttl: int) -> None:
+    """Suppress insight enrichment for one domain for the dismissal TTL."""
+    try:
+        await client.set(f"insight_dismissed:{uid}:{domain}", "1", ex=ttl)
+    except RedisError:
+        pass
+
+
+async def insight_cap_count(uid: str, domain: str) -> int | None:
+    """Current insight-enrichment count for the 24h domain window; None on outage."""
+    try:
+        value = await client.get(f"insight_cap:{uid}:{domain}")
+        return int(value) if value else 0
+    except RedisError:
+        return None
+
+
+async def insight_cap_increment(uid: str, domain: str, ttl: int) -> None:
+    """Count one delivered insight; the window expires a day after the first."""
+    try:
+        await client.eval(
+            "local n=redis.call('incr',KEYS[1]);"
+            " if n == 1 then redis.call('expire',KEYS[1],ARGV[1]) end return n",
+            1,
+            f"insight_cap:{uid}:{domain}",
+            ttl,
+        )
+    except RedisError:
+        pass
+
+
 async def purge_grace(sid: str) -> None:
     """Delete only exact keys in this session's grace-cache index."""
     try:

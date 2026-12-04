@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from starlette.responses import StreamingResponse
+from starlette.responses import Response, StreamingResponse
 
 from app.core.ai.response import ManagedStreamingResponse
 from app.core.auth import Principal, get_current_user
@@ -14,6 +14,7 @@ from app.schemas.ai import (
     SensitiveCheckRequest,
 )
 from app.schemas.feedback import AiFeedbackCreateRequest
+from app.schemas.reading import ProactiveDismissRequest
 from app.services import (
     ai_service,
     conversation_service,
@@ -51,6 +52,15 @@ async def proactive(
 ) -> dict:
     """Offer an optional hint respecting opt-out and sensitivity."""
     return await ai_service.proactive(current, data)
+
+
+@router.post("/proactive/dismiss", status_code=204)
+async def dismiss(
+    data: ProactiveDismissRequest, current: Principal = Depends(get_current_user)
+) -> Response:
+    """Suppress insight enrichment for this domain for 24h (BE-24, ADR-018)."""
+    await ai_service.dismiss_insight(current, data.page_url)
+    return Response(status_code=204)
 
 
 @router.post("/feedback", status_code=201)

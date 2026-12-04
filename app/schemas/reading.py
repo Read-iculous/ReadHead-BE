@@ -15,6 +15,10 @@ class ReadingHistoryCreate(PageSource):
     cached_summary: PostgresText | None = Field(None, max_length=100000)
 
 
+class ProactiveDismissRequest(PageSource):
+    """Dismiss insight-type suggestions for the page's domain for 24h."""
+
+
 class HighlightCreate(PageSource):
     """An explicit user save that is permitted in Privacy Mode."""
 

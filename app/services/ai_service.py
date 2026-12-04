@@ -22,6 +22,7 @@ from app.core.ai.errors import provider_error
 from app.core.ai.factory import DEFAULT_MODELS, ProviderFactory
 from app.core.ai.grounding import attribution, build_messages
 from app.core.auth import Principal
+from app.core.config import get_settings
 from app.core.database import transaction
 from app.core.exceptions import AppException
 from app.core.security import utcnow
@@ -30,7 +31,7 @@ from app.models.usage import UsageDaily
 from app.schemas.ai import AiStreamRequest, ProactiveSuggestRequest
 from app.schemas.common import validate_postgres_text
 from app.services.api_key_service import active_key
-from app.services.common import owned, settings_for, sync_stamp
+from app.services.common import lock_user, owned, settings_for, sync_stamp
 from app.services.privacy_service import enforce
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,9 @@ HEARTBEAT_INTERVAL = 8
 STALL_LIMIT = 45
 # 5-minute per-(user, paragraph) dedup window for proactive suggestions (BE-23).
 PROACTIVE_DEDUP_TTL_SECONDS = 300
+# 24h insight-enrichment cap window and dismissal suppression (BE-24, ADR-018).
+INSIGHT_CAP_TTL_SECONDS = 86400
+INSIGHT_DISMISS_TTL_SECONDS = 86400
 
 
 @dataclass
@@ -521,13 +525,55 @@ async def complete_source(
         messages.clear()
 
 
+async def dismiss_insight(principal: Principal, page_url: str) -> None:
+    """Cache a 24h insight suppression for the page's domain (BE-24, ADR-018)."""
+    from app.services.insight_service import domain_of
+
+    await redis.insight_mark_dismissed(
+        str(principal.user_id), domain_of(page_url), INSIGHT_DISMISS_TTL_SECONDS
+    )
+
+
+async def _insight_enrichment(
+    principal: Principal, consent: bool, page_url: str
+) -> tuple[dict | None, tuple[str, str] | None]:
+    """Aggregate the current domain and build the optional insight field.
+
+    Consent (re-read under the user row lock by the caller), the 24h dismissal
+    cache and the daily per-domain cap all gate this field. Redis degraded
+    mode skips the cap and dismissal checks. Returns the field and the cap
+    key coordinates; the caller increments the cap only after the upstream
+    hint completes, so failed suggestions never consume cap quota.
+    """
+    if not consent:
+        return None, None
+    from app.services.insight_service import domain_of, domain_signal
+
+    uid = str(principal.user_id)
+    domain = domain_of(page_url)
+    if await redis.insight_dismissed(uid, domain):
+        return None, None
+    cap = await redis.insight_cap_count(uid, domain)
+    settings = get_settings()
+    if cap is not None and cap >= settings.insight_daily_cap_per_domain:
+        return None, None
+    signal = await domain_signal(principal, domain)
+    if signal not in {"medium", "high"}:
+        return None, None
+    return dict(domain_difficulty=signal, suggested_action="quiz"), (uid, domain)
+
+
 async def proactive(principal: Principal, data: ProactiveSuggestRequest) -> dict:
     """Respect opt-out and sensitivity; suggestions never execute the suggested action."""
     async with transaction() as db:
+        # ADR-017: consent is re-read under the user row lock at the point
+        # of use, so a concurrent settings flip is never observed stale.
+        await lock_user(db, principal.user_id)
         settings = await settings_for(db, principal.user_id)
         threshold = {"low": 45, "medium": 25, "high": 15}[
             settings.proactive_sensitivity
         ]
+        consent = settings.personalization_consent
         if (
             not settings.proactive_assistance_enabled
             or data.dwell_time_seconds < threshold
@@ -538,6 +584,9 @@ async def proactive(principal: Principal, data: ProactiveSuggestRequest) -> dict
     # 5 minutes; degraded Redis silently skips both the check and the write.
     if await redis.proactive_seen(str(principal.user_id), paragraph_hash):
         return {"data": {"has_suggestion": False}}
+    # Cap and dismissal checks run before any provider dispatch so an exhausted
+    # or dismissed domain never spends upstream quota on enrichment it would drop.
+    enrichment, cap_key = await _insight_enrichment(principal, consent, data.page_url)
     hint = await complete_source(
         principal,
         data.page_url,
@@ -548,14 +597,19 @@ async def proactive(principal: Principal, data: ProactiveSuggestRequest) -> dict
     await redis.proactive_mark(
         str(principal.user_id), paragraph_hash, PROACTIVE_DEDUP_TTL_SECONDS
     )
-    return {
-        "data": dict(
-            has_suggestion=True,
-            suggestion_type="key_concept",
-            hint=hint[:1000],
-            suggested_action="explain",
-        )
-    }
+    if enrichment is not None and cap_key is not None:
+        # The suggestion completed; only now does it consume cap quota.
+        uid, domain = cap_key
+        await redis.insight_cap_increment(uid, domain, INSIGHT_CAP_TTL_SECONDS)
+    payload = dict(
+        has_suggestion=True,
+        suggestion_type="key_concept",
+        hint=hint[:1000],
+        suggested_action="explain",
+    )
+    if enrichment is not None:
+        payload["insight"] = enrichment
+    return {"data": payload}
 
 
 async def bounded_tokens(
