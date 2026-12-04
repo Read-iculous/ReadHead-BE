@@ -247,7 +247,7 @@ Daily per-user/provider/model aggregate counters, upsert-incremented after each 
 | `updated_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Last increment timestamp |
 *(Unique Constraint: `[user_id, date, provider, model]`. Writes use an atomic upsert-increment (`ON CONFLICT ... DO UPDATE SET request_count = usage_daily.request_count + 1, input_tokens = usage_daily.input_tokens + EXCLUDED.input_tokens, ...`). Streams cancelled mid-flight before the provider's usage frame may be absent from the aggregate; rows are not part of `/sync` — see `.docs/api/endpoints.md` §8.)*
 
-### 2.16 `admin_audit_logs` (Admin Audit Trail — BE-27, planned; migration `0009`)
+### 2.16 `admin_audit_logs` (Admin Audit Trail - BE-27, implemented 2026-12-04; migration `0011_admin_audit_and_user_search`)
 Append-only behavioral metadata of administrative actions: who changed which account, when, and with what outcome. Content-free — no reading text, no decrypted keys, no emails beyond the recorded UUIDs — so it sits **outside the Privacy Mode storage matrix** (Privacy Mode governs user reading/conversation data, not records of moderation the admin themselves performed).
 | Column | Type | Nullable | Default | Description |
 |---|---|---|---|---|

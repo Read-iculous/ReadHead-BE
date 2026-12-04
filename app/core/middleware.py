@@ -151,6 +151,9 @@ class OperationalMiddleware:
                     async with redis.client.pipeline(transaction=True) as pipe:
                         pipe.hincrby(key, "requests", 1)
                         pipe.hincrby(key, "errors", int(status >= 400))
+                        # Per-status error breakdown (§9.1, BE-27).
+                        if status in (429, 401, 504):
+                            pipe.hincrby(key, f"errors_{status}", 1)
                         pipe.hincrbyfloat(
                             key, "latency_ms", (time.monotonic() - started) * 1000
                         )

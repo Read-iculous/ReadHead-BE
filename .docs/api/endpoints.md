@@ -1343,7 +1343,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Query Params**: `timeframe=24h` (`24h`, `7d`, `30d`)
 - **Metrics**: Content-free minute buckets retained for 31 days. Provider split counts dispatched AI operations; error rate includes non-2xx requests and SSE error events. No user text is collected.
 - Operational middleware observes early rate-limit replies too: each `429` contributes one request/error and latency sample, retaining CORS, `Retry-After` and request-ID headers.
-- **Error breakdown (planned — BE-27)**: the middleware minute bucket additionally maintains per-status counters `errors_429`, `errors_401` and `errors_504`; the overall `error_rate` is unchanged and remains the single total across all non-2xx requests and SSE error events. The response exposes the three buckets under `error_breakdown`; the `timeframe` query params and their semantics are unchanged.
+- **Error breakdown**: the middleware minute bucket maintains per-status counters `errors_429`, `errors_401` and `errors_504`; the overall `error_rate` is unchanged and remains the single total across all non-2xx requests and SSE error events. The response exposes the three buckets under `error_breakdown`; the `timeframe` query params and their semantics are unchanged. (Live since BE-27)
 - **Response**: `200 OK`
   ```json
   {
@@ -1370,7 +1370,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Description**: List user accounts with role and status.
 - **Auth**: Required (Role `admin`)
 - **Query Params**: `page=1&page_size=50&status=active` (global pagination rules — see the header of this document)
-- **Search (planned — BE-27)**: additional optional `search` parameter — case-insensitive partial match (`ILIKE`) over `email` and `full_name`. The search value has SQL wildcards (`%`, `_`, `\`) escaped before binding, so literal user input is matched verbatim (no LIKE injection). It composes freely with `status` (AND semantics) and participates in the same pagination counters.
+- **Search**: additional optional `search` parameter — case-insensitive partial match (`ILIKE`) over `email` and `full_name`. The search value has SQL wildcards (`%`, `_`, `\`) escaped before binding, so literal user input is matched verbatim (no LIKE injection). It composes freely with `status` (AND semantics) and participates in the same pagination counters. (Live since BE-27)
 - **Response**: `200 OK`
   ```json
   {
@@ -1395,12 +1395,12 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 
 ### 9.3 PATCH `/api/v1/admin/users/{id}/status`
 - **Description**: Update user account status (e.g. suspend or ban). Rejects self-modification with `400 CANNOT_MODIFY_SELF_STATUS` if `id == current_user.id` to prevent accidental platform administrative lockout.
-  - **Last-admin protection (planned — BE-27)**: suspending or banning the **last active administrator** is rejected with `400 LAST_ADMIN_LOCKOUT`. Admins can still moderate other administrators normally (with an audit entry).
+  - **Last-admin protection**: suspending or banning the **last active administrator** is rejected with `400 LAST_ADMIN_LOCKOUT`. Admins can still moderate other administrators normally (with an audit entry). (Live since BE-27)
   - **Ban / Suspend**: Sets PostgreSQL `users.status = status` and matching `is_active`, revokes all user auth sessions and active refresh tokens in DB (`security` reason), cleans their session-indexed grace caches, and sets Redis marker `revoked_users:{user_id} = status` (TTL = 3600s) for immediate session invalidation.
   - **Reactivate (`active`)**: Sets `users.status = 'active'`, `is_active = TRUE`, and deletes `revoked_users:{user_id}` from Redis. Existing revoked sessions remain revoked; sign in again.
   - **Redis outage**: Publishing `revoked_users:{user_id}` / `revoked_sessions:{sid}` is best-effort — during a Redis outage the markers may be absent, but DB user/session revocation stays authoritative for every new request, and in-flight streams skip Redis cancellation checks per ADR-010 (auth-flow §2.5).
-  - **Admin targeted by another admin**: an administrator suspended/banned by another administrator is treated **exactly like any ordinary user** — there is no admin exemption. DB session/refresh-token revocation is authoritative, the `revoked_users:{user_id}` marker and the sticky per-session markers are published under the ISSUE-024 ordering discipline, and the banned admin's **in-flight streams terminate** through the §5.2 revocation-check mechanism (`event: error` with `USER_SUSPENDED`). Self-targeting remains blocked by `400 CANNOT_MODIFY_SELF_STATUS`; the last-admin rule (planned — BE-27) still guarantees another active admin exists to perform the action.
-  - **Audit (planned — BE-27)**: every accepted status change writes one `admin_audit_logs` row (`actor_user_id` = calling admin, `target_user_id`, `action` = `user_status_changed`, `details` = `{old_status, new_status}`) — see §9.6.
+  - **Admin targeted by another admin**: an administrator suspended/banned by another administrator is treated **exactly like any ordinary user** — there is no admin exemption. DB session/refresh-token revocation is authoritative, the `revoked_users:{user_id}` marker and the sticky per-session markers are published under the ISSUE-024 ordering discipline, and the banned admin's **in-flight streams terminate** through the §5.2 revocation-check mechanism (`event: error` with `USER_SUSPENDED`). Self-targeting remains blocked by `400 CANNOT_MODIFY_SELF_STATUS`; the last-admin rule (Live since BE-27) still guarantees another active admin exists to perform the action.
+  - **Audit**: every accepted status change writes one `admin_audit_logs` row (`actor_user_id` = calling admin, `target_user_id`, `action` = `user_status_changed`, `details` = `{old_status, new_status}`, `request_id` = HTTP correlation id) in the same transaction — see §9.6. (Live since BE-27)
 - **Auth**: Required (Role `admin`)
 - **Request Body**: `{"status": "suspended"}` // "active" | "suspended" | "banned"
 - **Response**: `200 OK`
@@ -1446,7 +1446,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Anti-abuse**: Response is neutral regardless of the target's existence/state (same anti-enumeration rule). Shares the per-email resend cap (3/hour) and logs the admin actor for audit. Rate-limited by the shared auth bucket plus the per-email cap.
 - **OAuth-only accounts (planned — BE-19)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email instead informs the user that the account signs in via a social provider and provides a link that lets them set a password for the first time (dual-auth); no reset token is issued against a nonexistent credential. (Dual-auth semantics align with BE-29's `NO_PASSWORD_SET` guidance; the endpoint itself ships with BE-19.)
 - **Privacy guard**: No per-user usage or reading data is revealed by this endpoint.
-- **Audit (planned — BE-27)**: when implemented, a successful dispatch writes one `admin_audit_logs` row (`actor_user_id`, `target_user_id`, `action = password_reset_link_sent`) alongside the existing log line — see §9.6.
+- **Audit**: a successful dispatch writes one `admin_audit_logs` row (`actor_user_id`, `target_user_id`, `action = password_reset_link_sent`, `request_id` = HTTP correlation id) alongside the existing log line — see §9.6. (Live since BE-27)
 - **Auth**: Required (Role `admin`)
 - **Response**: `200 OK`
   ```json
@@ -1454,7 +1454,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
 - **Error codes**: `403 FORBIDDEN_RESOURCE` (non-admin), `429 RATE_LIMIT_EXCEEDED`, `404 USER_NOT_FOUND` (only for a malformed/nonexistent ID parameter, not a registered-but-state-unknown account).
 
-### 9.6 GET `/api/v1/admin/audit-logs` (Admin Audit Trail — BE-27, planned)
+### 9.6 GET `/api/v1/admin/audit-logs` (Admin Audit Trail - Live since BE-27)
 - **Description**: Paginated view of administrative actions recorded in `admin_audit_logs` (schema §2.16): who changed which account, when, and what the outcome was. This read-only query surface is the minimum tooling to answer "who banned whom, when" — there is no frontend UI for it in the MVP; operators may query the table directly via `psql`.
 - **Auth**: Required (Role `admin`)
 - **Query Params**: `page=1&page_size=50&action=user_status_changed&target_user_id=uuid` (global pagination rules — see the header of this document)

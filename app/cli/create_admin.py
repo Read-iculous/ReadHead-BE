@@ -42,6 +42,19 @@ async def create(email: str, password: str) -> None:
             await db.flush()
             stamp = await sync_stamp(db, user.id)
             db.add(UserSetting(user_id=user.id, updated_at=stamp))
+            # ADR-019: CLI promotion is audited directly; CLI rows carry
+            # no HTTP correlation id (request_id = NULL).
+            from app.models.admin_audit import AdminAuditLog
+
+            db.add(
+                AdminAuditLog(
+                    actor_user_id=user.id,
+                    target_user_id=user.id,
+                    action="role_promoted_cli",
+                    details={"bootstrap": True},
+                    request_id=None,
+                )
+            )
         logging.getLogger(__name__).info("administrator_created")
     finally:
         await engine.dispose()
