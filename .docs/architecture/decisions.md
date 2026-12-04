@@ -263,14 +263,14 @@
 
 ---
 
-## ADR-020: Admin Audit Trail — Append-Only `admin_audit_logs` (docs complete; NOT implemented — BE-27)
+## ADR-020: Admin Audit Trail - Append-Only `admin_audit_logs` (implemented BE-27; retention job BE-30)
 - **Status**: Accepted (docs complete; NOT implemented)
 - **Context**: Moderation actions (suspend/ban/reactivate §9.3, admin-triggered password reset §9.5) and CLI role promotion (ADR-019) currently leave at best a log line. Without a durable, queryable record there is no way to answer "who banned whom, when" after an incident, and the last-admin lockout rule (§9.3) cannot be reviewed. A full admin UI for audit browsing is disproportionate to the MVP.
 - **Decision**:
   1. **One append-only table**: `admin_audit_logs` (schema §2.16, migration `0009`): `actor_user_id` (FK users, cascade), nullable `target_user_id` (FK users, set-null — NULL for CLI-wide actions), `action` enum (`user_status_changed`, `password_reset_link_sent`, `role_promoted_cli`, ...), `details` JSONB (e.g. `old_status`/`new_status`), nullable `request_id`, `created_at`. Indexes `(actor_user_id, created_at DESC)` and `(target_user_id)`. No update/delete path exists in the MVP.
   2. **Logged actions**: every accepted `PATCH /admin/users/{id}/status` change (suspend/ban/reactivate, including admin-on-admin), a successful `POST /admin/users/{id}/send-reset-link` dispatch (once BE-19 code lands), and CLI role promotion — the CLI writes its row directly with `request_id = NULL`.
   3. **Read surface, not UI**: `GET /admin/audit-logs` (endpoints §9.6, admin-only, paginated, filterable by `action`/`target_user_id`) answers accountability queries; there is **no frontend UI in the MVP** — operators may also query via `psql`.
-  4. **Retention: 90 days**. The cleanup job is *planned* and deferred to a later task; BE-27 ships the table and writes only.
+  4. **Retention: 90 days**, enforced by the `purge-audit-logs` bounded-batch maintenance job (BE-30, `app/cli/maintenance.py`; cron runbook in `deployment.md` §8).
   5. **Last-admin lockout (companion rule)**: `PATCH /admin/users/{id}/status` rejects suspending or banning the last active administrator with `400 LAST_ADMIN_LOCKOUT`, so the platform always retains at least one active admin; admin-on-admin moderation of *other* admins stays allowed (and is audited).
   6. **Privacy boundary**: rows are behavioral metadata of moderation actions only — outside the Privacy Mode storage matrix, which governs user reading/conversation content.
 - **Consequences**:
