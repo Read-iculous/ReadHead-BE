@@ -239,7 +239,7 @@ All paginated list endpoints share one convention:
 - **Request Body**: `{"refresh_token": "jwt..."}`
 - **Response**: `204 No Content`
 - **Error codes**: `401 REFRESH_TOKEN_MISMATCH` (refresh token belongs to another session/user — see above), `401 TOKEN_INVALID` (unknown, expired or malformed refresh token), `422 VALIDATION_ERROR` (missing/malformed body).
-- **Status**: the `401 REFRESH_TOKEN_MISMATCH` mapping is planned — BE-32; the current implementation returns `403 FORBIDDEN_RESOURCE` for a cross-session token.
+- **Status**: the `401 REFRESH_TOKEN_MISMATCH` mapping is **Live since BE-32** (2026-12-04); undecodable tokens keep `401 TOKEN_INVALID`.
 
 ### 2.7 Email Verification & Password Reset (`/api/v1/auth` — Feature A, BE-19 — **implemented 2026-11-29**)
 All four endpoints share anti-enumeration discipline: responses never reveal whether an email address is registered, already verified or awaiting verification. Rate limits combine the shared `AUTH_REQUESTS_PER_MINUTE` bucket (20/min per client identity) with the per-email resend cap (default 3/hour). Email delivery uses Resend and is fire-and-forget: mail failures never fail the HTTP response (see auth-flow §2.7–2.8).
@@ -370,7 +370,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - Takes effect immediately: the flag is re-read under the user row lock before any personalization use (ISSUE-015 pattern, ADR-017).
   - The field is part of the synchronized `settings` entity (§8), so revocation propagates to all devices.
 - Domain blacklist matching normalizes hosts and patterns to IDNA and strips the DNS root dot after conversion. Unicode root-dot forms U+3002 / U+FF0E / U+FF61 cannot bypass a blocked hostname; wildcard semantics are preserved. `blacklisted_domains` accepts at most **100 entries**, each a hostname pattern of at most 255 characters without `/` or `:` — violations return `422 VALIDATION_ERROR`.
-- **Status**: the `400 UNSUPPORTED_LANGUAGE` validation for `ui_language`/`target_language` is **Live since BE-21**. The `409 SETTINGS_VERSION_CONFLICT` and `400 INVALID_PROVIDER_MODEL_PAIR` codes are planned — BE-32; the current implementation returns `409 SYNC_CONFLICT` for a stale settings version.
+- **Status**: the `400 UNSUPPORTED_LANGUAGE` validation for `ui_language`/`target_language` is **Live since BE-21**. The `409 SETTINGS_VERSION_CONFLICT` and `400 INVALID_PROVIDER_MODEL_PAIR` codes are **Live since BE-32** (2026-12-04); the pair check is enforced inside the shared PATCH/sync normalization helper, so sync push `settings` mutations carry the same `400 INVALID_PROVIDER_MODEL_PAIR` while version conflicts on sync push remain `409 SYNC_CONFLICT`.
 - **Error codes**: `409 SETTINGS_VERSION_CONFLICT` (stale `version`), `400 INVALID_PROVIDER_MODEL_PAIR` (`default_model` not in `default_provider`'s set), `400 UNSUPPORTED_LANGUAGE` (Live — BE-21), `400 UNSUPPORTED_PROVIDER`, `422 VALIDATION_ERROR` (missing `version`, wrong types, NUL/invalid text).
 - **Response**: `200 OK` (Updated settings object with incremented version)
   ```json
@@ -861,7 +861,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Request Body**: `{"answers": {"1": 1, "2": 0, "3": 2}}`
 - **Answer-set validation (`422 INVALID_ANSWER_SET`)**: the submitted answer set must map **exactly** the generated questions — one option index per `question_id`. Submitting **missing answers**, **extra answers**, or a `question_id` that does not belong to this quiz returns `422 INVALID_ANSWER_SET` with `field="answers"` before any grading and **without consuming the single graded attempt** (the quiz stays submittable). Answer-value type/range violations (non-integer, out of 0..3) remain `422 VALIDATION_ERROR` per the answer-types rule above.
 - **Check order**: when a quiz is already submitted **and** the answer set is invalid, the endpoint returns `400 QUIZ_ALREADY_SUBMITTED` — the already-submitted guard is evaluated before answer-set validation.
-- **Error codes**: `422 INVALID_ANSWER_SET` (answer set mismatch — see above; planned — BE-32, the current implementation returns `422 VALIDATION_ERROR`), `422 VALIDATION_ERROR` (answer value type/range), `400 QUIZ_ALREADY_SUBMITTED`, `404 QUIZ_NOT_FOUND`, `503 SERVICE_DEGRADED` (ephemeral submit during a Redis outage, implemented).
+- **Error codes**: `422 INVALID_ANSWER_SET` (answer set mismatch — see above; **Live since BE-32**), `422 VALIDATION_ERROR` (answer value type/range), `400 QUIZ_ALREADY_SUBMITTED` (checked before answer-set validation), `404 QUIZ_NOT_FOUND`, `503 SERVICE_DEGRADED` (ephemeral submit during a Redis outage, implemented).
 - **Response**: `200 OK`
   ```json
   {

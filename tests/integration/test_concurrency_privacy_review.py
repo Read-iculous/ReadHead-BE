@@ -475,8 +475,8 @@ async def test_explicit_and_unchanged_provider_models_are_preserved_by_patch_and
 ) -> None:
     account = await system.account()
     for provider, model in [
-        ("openai", "custom-openai-model"),
-        ("claude", "custom-claude-model"),
+        ("openai", "gpt-4o"),
+        ("claude", "claude-3-haiku"),
     ]:
         current = (
             await system.http.get(
