@@ -218,11 +218,11 @@
 
 ---
 
-## ADR-017: Personalization Consent & Proactive Dedup (docs complete; NOT implemented — BE-23)
-- **Status**: Accepted (docs complete; NOT implemented)
+## ADR-017: Personalization Consent & Proactive Dedup (implemented — BE-23)
+- **Status**: Accepted (implemented 2026-12-04 — migration `0009_add_personalization_consent`)
 - **Context**: Personalizing assistance (adapting explanation level/detail to reading proficiency, improving proactive suggestions) requires using `reading_history` and AI interactions. Privacy Mode only stops *new* history writes and does not express consent to *use* existing data for personalization. Separately, ISSUE-043 showed `POST /ai/proactive-suggest` calling the LLM on every eligible dwell event, so a retry loop can burn user quota.
 - **Decision**:
-  1. **Consent column**: `user_settings.personalization_consent BOOLEAN NOT NULL DEFAULT FALSE` (migration `0007`). Opt-in only; default off. **Independent of `privacy_mode_enabled`** — neither flag implies or toggles the other. Revocation sets the flag to `FALSE` and does NOT delete previously stored data (the client prompts the user about existing data). The flag is part of the synchronized `settings` entity, so revocation propagates to all devices, and takes effect immediately.
+  1. **Consent column**: `user_settings.personalization_consent BOOLEAN NOT NULL DEFAULT FALSE` (migration `0009_add_personalization_consent`). Opt-in only; default off. **Independent of `privacy_mode_enabled`** — neither flag implies or toggles the other. Revocation sets the flag to `FALSE` and does NOT delete previously stored data (the client prompts the user about existing data). The flag is part of the synchronized `settings` entity, so revocation propagates to all devices, and takes effect immediately.
   2. **Enforcement rule**: Every current and future code path that uses `reading_history` or AI interactions for personalization MUST re-read `personalization_consent` under the same `users` row lock used by settings updates (the ISSUE-015 stale-snapshot pattern) and skip personalization when it is `FALSE`. Admins see no personalization data or consent-derived views.
   3. **Purpose bound**: Consent covers exactly: (a) adapting explanation level / answer detail to the user's reading proficiency, and (b) improving proactive suggestions. Any new purpose requires revisiting this ADR.
   4. **Proactive dedup**: A Redis-only TTL cache keyed `(user_id, paragraph_hash)` (SHA-256 of the normalized paragraph) with TTL 300 seconds (5 minutes). A cache hit returns `{has_suggestion: false}` without any LLM call; the key is written only after a successfully generated suggestion. The cache is never persisted to PostgreSQL, is not part of `/sync`, and degrades silently (dedup skipped) during Redis outages. This closes ISSUE-043 (resolved-in-docs).

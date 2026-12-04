@@ -351,7 +351,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-- **Status**: the `personalization_consent` field in this response is planned — **BE-23**; the `ui_language` field (column + enum validation) is **Live since BE-21**.
+- **Status**: the `personalization_consent` field in this response is **Live since BE-23**; the `ui_language` field (column + enum validation) is **Live since BE-21**.
 
 ### 3.4 PATCH `/api/v1/users/me/settings`
 - **Description**: Update user preferences or accessibility settings. Requires optimistic version lock.
@@ -398,7 +398,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     }
   }
   ```
-  Shape per `UserSettingResponse` in `app/schemas/responses.py`; `ui_language` is **Live since BE-21**; `personalization_consent` is added by BE-23.
+  Shape per `UserSettingResponse` in `app/schemas/responses.py`; `ui_language` is **Live since BE-21**; `personalization_consent` is **Live since BE-23**.
 
 ### 3.5 PATCH `/api/v1/users/me` (Profile & Email Change — BE-19, **implemented 2026-11-29**)
 - **Description**: Update profile fields. `full_name` (display name) is a simple write. Changing `email` is a verified transition:
@@ -717,7 +717,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 5.3 POST `/api/v1/ai/proactive-suggest` (Feature G)
 - **Description**: Generates an unobtrusive proactive hint when a user slows down or rereads a complex section.
 - **Completion validation**: A normal provider `stop` is necessary but not sufficient. Empty or whitespace-only text returns `502 UPSTREAM_AI_ERROR`; it must not become `has_suggestion=true` with an empty hint. Quiz generation shares the same completion boundary. No automatic retry is submitted.
-- **Dedup TTL cache (ISSUE-043 resolution, ADR-017) (planned — BE-23)**: Before dispatching any LLM call, the endpoint consults a Redis TTL cache keyed `(user_id, paragraph_hash)` (SHA-256 of the normalized paragraph text). Behavior:
+- **Dedup TTL cache (ISSUE-043 resolution, ADR-017) (Live since BE-23)**: Before dispatching any LLM call, the endpoint consults a Redis TTL cache keyed `(user_id, paragraph_hash)` (SHA-256 of the whitespace-normalized, casefolded paragraph text). Behavior:
   - **Cache hit** (same user re-suggests the same paragraph within the TTL) → returns `{"has_suggestion": false}` immediately **without calling the LLM**, regardless of `dwell_time_seconds`.
   - On a cache miss the request proceeds normally and the key is written with a **TTL of 300 seconds (5 minutes)** after a completed generation. Keys are written only for suggestions the provider actually produced (upstream errors write nothing).
   - The cache lives **only in Redis** — it is never persisted to PostgreSQL, is not part of `/sync`, requires no schema migration, and disappears harmlessly on Redis outage (degraded mode simply skips dedup and the endpoint behaves as before).

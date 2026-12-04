@@ -44,6 +44,7 @@ class UserSettingUpdateRequest(RequestModel):
     proactive_sensitivity: Literal["low", "medium", "high"] | None = None
     data_protection_mode: bool | None = None
     privacy_mode_enabled: bool | None = None
+    personalization_consent: bool | None = None
     blacklisted_domains: list[PostgresText] | None = Field(None, max_length=100)
 
     @model_validator(mode="after")

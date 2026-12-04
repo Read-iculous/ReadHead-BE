@@ -2,7 +2,7 @@
 
 Implementation status: see `implementation-status.md`. Backend source for BE-01–BE-16 and BE-18 is implemented; BE-17 automated tests/coverage are explicitly deferred by the user. Acceptance criteria below remain the verification checklist, not a claim that every scenario has been tested.
 BE-20 was implemented on 2026-11-30 (usage_daily model + migration 0006, provider terminal-frame usage parsing with trailing-chunk absorption, `GET /users/me/usage`, done-event `input_tokens`/`output_tokens`). BE-19 was implemented on 2026-11-29.
-BE-21 and BE-22 are implemented (2026-12-03, migrations `0007_add_ui_language` and `0008_quiz_history`). BE-23 is documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-20 are unchanged.
+BE-21 and BE-22 are implemented (2026-12-03, migrations `0007_add_ui_language` and `0008_quiz_history`). BE-23 is implemented (2026-12-04, migration `0009_add_personalization_consent`; proactive dedup + consent) — BE-01→BE-20 are unchanged.
 BE-24, BE-25 and BE-26 are newly added tasks documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-23 are unchanged.
 BE-27 is a newly added task documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-26 are unchanged.
 BE-28, BE-29, BE-30 and BE-31 are newly added tasks documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-27 are unchanged.

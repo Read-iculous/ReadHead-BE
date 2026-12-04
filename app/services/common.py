@@ -33,6 +33,7 @@ SETTINGS_FIELDS = (
     "proactive_sensitivity",
     "data_protection_mode",
     "privacy_mode_enabled",
+    "personalization_consent",
     "blacklisted_domains",
     "version",
     "updated_at",

@@ -72,6 +72,22 @@ async def metric(field: str) -> None:
         pass
 
 
+async def proactive_seen(uid: str, paragraph_hash: str) -> bool:
+    """Return True when the same paragraph suggested recently (BE-23, ISSUE-043)."""
+    try:
+        return bool(await client.get(f"proactive_dedup:{uid}:{paragraph_hash}"))
+    except RedisError:
+        return False
+
+
+async def proactive_mark(uid: str, paragraph_hash: str, ttl: int) -> None:
+    """Record a completed suggestion for the 5-minute dedup window."""
+    try:
+        await client.set(f"proactive_dedup:{uid}:{paragraph_hash}", "1", ex=ttl)
+    except RedisError:
+        pass
+
+
 async def purge_grace(sid: str) -> None:
     """Delete only exact keys in this session's grace-cache index."""
     try:
