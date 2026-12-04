@@ -50,13 +50,41 @@ async def record_history(principal: Principal, data: ReadingHistoryCreate) -> di
 
 
 async def list_history(
-    principal: Principal, page: int, page_size: int, search: str | None
+    principal: Principal,
+    page: int,
+    page_size: int,
+    search: str | None,
+    start=None,
+    end=None,
+    domain: str | None = None,
 ) -> dict:
-    """Return only this account's paginated reading visits."""
+    """Return only this account's paginated reading visits (§7.5, BE-28)."""
+    if (start is None) != (end is None):
+        raise AppException(
+            422, "VALIDATION_ERROR", "from and to must be supplied together"
+        )
+    filters = [ReadingHistory.user_id == principal.user_id]
+    if start is not None:
+        start, end = parse_utc_range(start, end)
+        lower = datetime.combine(start, time.min, tzinfo=timezone.utc)
+        upper = lower + (end - start).days * timedelta(days=1) + timedelta(days=1)
+        filters.extend(
+            [ReadingHistory.visited_at >= lower, ReadingHistory.visited_at < upper]
+        )
+    if search:
+        filters.append(
+            ReadingHistory.page_title.icontains(search, autoescape=True)
+        )
+    if domain:
+        # Same IDNA normalization and substring convention as the quiz
+        # history filters (§6.3); wildcards are stripped so raw user input
+        # is never treated as a pattern.
+        from app.core.privacy.domain_filter import normalize_domain
+
+        normalized = normalize_domain(domain).replace("%", "").replace("_", "")
+        filters.append(ReadingHistory.page_url.ilike(f"%{normalized}%"))
     async with transaction() as db:
-        q = select(ReadingHistory).where(ReadingHistory.user_id == principal.user_id)
-        if search:
-            q = q.where(ReadingHistory.page_title.icontains(search, autoescape=True))
+        q = select(ReadingHistory).where(*filters)
         return await paginate(
             db,
             q.order_by(ReadingHistory.visited_at.desc(), ReadingHistory.id),

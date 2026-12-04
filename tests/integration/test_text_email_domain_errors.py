@@ -502,3 +502,80 @@ async def test_nul_generated_quiz_text_is_upstream_error(system, wire, field) ->
             )
             == 0
         )
+
+
+# ---------------------------------------------------------------------------
+# BE-28: /reading/history filter validation (section 7.5)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"from": "2026-01-01"},  # one-sided bound
+        {"to": "2026-01-01"},  # one-sided bound
+        {"from": "2026-01-01", "to": "2025-01-01"},  # to precedes from
+        {"from": "2026-01-01", "to": "2027-01-03"},  # 367-day range
+        {"from": "not-a-date", "to": "2026-01-01"},  # malformed date
+        {"domain": "x" * 256},  # oversized domain
+    ],
+)
+async def test_history_filter_validation_is_rejected(system, params: dict) -> None:
+    """Documented 422 VALIDATION_ERROR paths for the BE-28 query filters."""
+    account = await system.account()
+    response = await system.http.get(
+        "/api/v1/reading/history", headers=account["headers"], params=params
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+@pytest.mark.asyncio
+async def test_history_domain_filter_normalizes_idna_and_strips_wildcards(
+    system,
+) -> None:
+    """IDNA hosts match the punycode URL form; % and _ are stripped."""
+    from datetime import datetime, timezone
+
+    from app.models.reading_history import ReadingHistory
+
+    account = await system.account()
+    async with system.db() as db:
+        db.add(
+            ReadingHistory(
+                id=uuid4(),
+                user_id=UUID(account["id"]),
+                page_url="https://xn--mnchen-3ya.de/article",
+                page_title="Muenchen",
+                reading_time_seconds=20,
+                visited_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+            )
+        )
+        db.add(
+            ReadingHistory(
+                id=uuid4(),
+                user_id=UUID(account["id"]),
+                page_url="https://plain.example.dev/page",
+                page_title="Plain",
+                reading_time_seconds=20,
+                visited_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+            )
+        )
+        await db.commit()
+    idna = await system.http.get(
+        "/api/v1/reading/history",
+        headers=account["headers"],
+        params={"domain": "M\u00fcnchen.DE"},
+    )
+    assert idna.status_code == 200
+    items = idna.json()["data"]["items"]
+    assert len(items) == 1
+    assert items[0]["page_url"].startswith("https://xn--mnchen-3ya.de")
+    # A wildcard-bearing filter matches literally, never as a pattern.
+    wildcard = await system.http.get(
+        "/api/v1/reading/history",
+        headers=account["headers"],
+        params={"domain": "100%.example"},
+    )
+    assert wildcard.json()["data"]["total"] == 0

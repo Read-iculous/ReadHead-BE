@@ -1072,11 +1072,11 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Description**: List browsing and reading history with pagination and search.
 - **Auth**: Required
 - **Query Params**: `page=1&page_size=20&search=keyword` (global pagination rules — see the header of this document; §7.5 default `page_size` is **20**)
-- **Optional filters (planned — BE-28)**:
-  - `from`, `to` — optional `YYYY-MM-DD` UTC date bounds on `visited_at`, max range 366 days; out-of-range returns `422 VALIDATION_ERROR`.
-  - `domain` — optional host/URL filter, host-normalized the same way as the domain blacklist (IDNA, root-dot strip).
-  - Both filters compose with `search` under AND semantics (same pattern as the quiz history filters, §6.3). Query-only — no schema migration.
-- **Status**: the `from`/`to`/`domain` filters described above are planned — BE-28; not yet implemented (see `implementation-status.md`).
+- **Optional filters**: 
+  - `from`, `to` - optional `YYYY-MM-DD` UTC date bounds on `visited_at`, max range 366 days; out-of-range returns `422 VALIDATION_ERROR`. The bounds are inclusive; both must be supplied together.
+  - `domain` - optional host/URL filter, host-normalized the same way as the domain blacklist (IDNA, root-dot strip).
+  - Both filters compose with `search` under AND semantics (same pattern as the quiz history filters, §6.3). Query-only - no schema migration.
+- **Status**: **Live since BE-28** (see `implementation-status.md`).
 - **Response**: `200 OK` `{"data": {"items": [...], "total": 35, "page": 1, "page_size": 20, "total_pages": 2}}`
 
 ### 7.6 DELETE `/api/v1/reading/history`
