@@ -7,6 +7,24 @@ import httpx
 from app.core.exceptions import AppException
 
 
+def _provider_message(exc: Exception) -> str:
+    """Extract a bounded public message fragment from an upstream response."""
+    response = getattr(exc, "response", None)
+    body = getattr(response, "text", None) or str(exc)
+    if not isinstance(body, str):
+        body = str(body)
+    try:
+        parsed = getattr(response, "json", lambda: None)()
+        message = parsed.get("error", {}).get("message") if isinstance(
+            parsed, dict
+        ) else None
+        if message:
+            body = message
+    except Exception:  # noqa: BLE001 - provider bodies are best-effort
+        pass
+    return body[:300]
+
+
 def provider_error(exc: Exception, midstream: bool = False) -> AppException:
     """Map vendor transport/status exceptions to the shared error registry.
 
@@ -39,6 +57,15 @@ def provider_error(exc: Exception, midstream: bool = False) -> AppException:
             )
         return AppException(
             400, "KEY_VALIDATION_FAILED", "Provider rejected the configured API key"
+        )
+    if status in {400, 404} and "model" in _provider_message(exc).lower():
+        # Upstream unknown-model/deprecated-model rejection (BE-31): still
+        # `502 UPSTREAM_AI_ERROR`, but carrying the provider's message so
+        # users can correct their configured model.
+        return AppException(
+            502,
+            "UPSTREAM_AI_ERROR",
+            f"AI provider rejected the model: {_provider_message(exc)}",
         )
     return AppException(
         502,

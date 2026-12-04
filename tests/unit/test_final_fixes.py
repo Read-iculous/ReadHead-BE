@@ -215,6 +215,9 @@ def fake_push_db(monkeypatch: pytest.MonkeyPatch, existing) -> MagicMock:
     db = MagicMock()
     db.add = MagicMock(side_effect=added.append)
     db.scalar = AsyncMock(return_value=existing)
+    # BE-31: push/pull open a bounded transaction that first sets
+    # `SET LOCAL lock_timeout`; stub the statement out.
+    db.execute = AsyncMock()
 
     async def flush() -> None:
         for row in added:
@@ -226,7 +229,7 @@ def fake_push_db(monkeypatch: pytest.MonkeyPatch, existing) -> MagicMock:
     async def fake_transaction():
         yield db
 
-    monkeypatch.setattr(sync_service, "transaction", fake_transaction)
+    monkeypatch.setattr(sync_service, "bounded_transaction", fake_transaction)
     monkeypatch.setattr(
         sync_service,
         "sync_stamp",

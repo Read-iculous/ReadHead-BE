@@ -3,11 +3,13 @@
 import base64
 import binascii
 import json
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import literal, select, tuple_, union_all, update
+from sqlalchemy import literal, select, text, tuple_, union_all, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql import func
 
 from app.core.auth import Principal
@@ -39,6 +41,37 @@ ENTITIES: dict[str, tuple[Any, tuple[str, ...]]] = {
     "highlight": (Highlight, HIGHLIGHT_FIELDS),
     "settings": (UserSetting, SETTINGS_FIELDS),
 }
+
+# Bound the user-row lock wait for push/pull to the same 2s budget the
+# Redis stream-lease `acquire()` uses; on expiry degrade instead of hanging.
+LOCK_TIMEOUT = "2s"
+
+
+@asynccontextmanager
+async def bounded_transaction():
+    """Transaction whose row-lock waits surface `503 SERVICE_DEGRADED` (BE-31).
+
+    `SET LOCAL lock_timeout` applies to this transaction only; a held user
+    row from another device's push/pull cancels the wait after the budget
+    instead of blocking the request indefinitely.
+    """
+    try:
+        async with transaction() as db:
+            await db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+            yield db
+    except DBAPIError as exc:
+        # asyncpg exceptions arrive wrapped in the dialect adapter; unwrap
+        # them and match on SQLSTATE (55P03 lock_not_available from
+        # `lock_timeout`, 57014 query_canceled fallback).
+        inner = getattr(exc.orig, "__cause__", None) or exc.orig
+        if getattr(inner, "sqlstate", None) in {"55P03", "57014"}:
+            raise AppException(
+                503,
+                "SERVICE_DEGRADED",
+                "Sync is busy; retry shortly",
+                headers={"Retry-After": LOCK_TIMEOUT[:-1]},
+            ) from exc
+        raise
 
 
 def create_values(mutation: SyncMutation) -> dict[str, Any]:
@@ -128,7 +161,7 @@ async def pull(principal: Principal, data: SyncPullRequest) -> dict:
     """Merge three entity groups before slicing and advance empty checkpoints."""
     cursor = decode_cursor(data.cursor)
     anchor = cursor["anchor"] if cursor else utcnow()
-    async with transaction() as db:
+    async with bounded_transaction() as db:
         checkpoint = await sync_stamp(db, principal.user_id)
         queries = []
         for kind, (model, fields) in ENTITIES.items():
@@ -208,7 +241,7 @@ async def push(principal: Principal, data: SyncPushRequest) -> dict:
     """Apply a bounded batch atomically; never trust user IDs or server fields."""
     from pydantic import ValidationError
 
-    async with transaction() as db:
+    async with bounded_transaction() as db:
         stamp = await sync_stamp(db, principal.user_id)
         changed = []
         for mutation in data.mutations:
