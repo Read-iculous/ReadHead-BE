@@ -6,6 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query, Response
 
 from app.core.auth import Principal, get_current_user
+from app.core.logging import request_id_context
 from app.schemas.responses import (
     Envelope,
     ReadingInsightsResponse,
@@ -16,10 +17,11 @@ from app.schemas.responses import (
 )
 from app.schemas.user import (
     AccountDeleteRequest,
+    PasswordChangeRequest,
     UserSettingUpdateRequest,
     UserUpdateRequest,
 )
-from app.services import export_service, insight_service, user_service
+from app.services import auth_service, export_service, insight_service, user_service
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -30,6 +32,16 @@ router = APIRouter(prefix="/users", tags=["Users"])
 async def profile(current: Principal = Depends(get_current_user)) -> dict:
     """Read the authenticated user's public profile."""
     return await user_service.get_profile(current)
+
+
+@router.patch("/me/password", response_model=Envelope[None])
+async def change_password(
+    data: PasswordChangeRequest, current: Principal = Depends(get_current_user)
+) -> dict:
+    """Change the account password; other devices are signed out (§3.9)."""
+    return await auth_service.change_password(
+        current, data, request_id_context.get()
+    )
 
 
 @router.patch(

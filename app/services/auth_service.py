@@ -304,6 +304,80 @@ async def reset_password(data: ResetPasswordRequest) -> dict:
     }
 
 
+async def change_password(
+    principal: Principal, data, request_id: str | None
+) -> dict:
+    """Verify the current secret, rehash and revoke every other session (§3.9)."""
+    new_plain = data.new_password.get_secret_value()
+    sids: list[UUID] = []
+    async with transaction() as db:
+        user = await lock_user(db, principal.user_id)
+        if not user.hashed_password:
+            # OAuth-only account: no password exists to change; the admin
+            # reset-link flow (§9.5) sets an initial password instead.
+            raise AppException(
+                400,
+                "NO_PASSWORD_SET",
+                "This account signs in via a social provider. Use the "
+                "password reset link flow to set an initial password.",
+            )
+        # Bcrypt verification under the shared constant-time policy; the
+        # rehash only happens after the current secret is confirmed.
+        if not await asyncio.to_thread(
+            verify_password,
+            data.current_password.get_secret_value(),
+            user.hashed_password,
+        ):
+            raise AppException(
+                401, "INVALID_CREDENTIALS", "Current password is incorrect"
+            )
+        user.hashed_password = await asyncio.to_thread(hash_password, new_plain)
+        # Revoke every session EXCEPT the calling one; the current session
+        # and its refresh chain stay alive without re-authentication.
+        rows = (
+            await db.scalars(
+                select(AuthSession)
+                .where(
+                    AuthSession.user_id == principal.user_id,
+                    AuthSession.id != principal.session_id,
+                )
+                .order_by(AuthSession.id)
+                .with_for_update()
+            )
+        ).all()
+        for row in rows:
+            if not row.revoked_at:
+                row.revoked_at, row.revocation_reason = utcnow(), "security"
+        sids = [row.id for row in rows if row.revocation_reason == "security"]
+        if sids:
+            await db.execute(
+                update(RefreshToken)
+                .where(
+                    RefreshToken.session_id.in_(sids),
+                    RefreshToken.is_revoked.is_(False),
+                )
+                .values(is_revoked=True, revoked_at=utcnow(), revocation_reason="security")
+            )
+        from app.models.admin_audit import AdminAuditLog
+
+        db.add(
+            AdminAuditLog(
+                actor_user_id=principal.user_id,
+                target_user_id=principal.user_id,
+                action="password_changed",
+                details={"session_kept": str(principal.session_id)},
+                request_id=request_id,
+            )
+        )
+    for sid in sids:
+        await redis.mark_session_revoked(str(sid))
+        await redis.purge_grace(str(sid))
+    return {
+        "data": None,
+        "message": "Password changed. Other devices have been signed out.",
+    }
+
+
 async def checked_session(
     db: AsyncSession, user_id: UUID, sid: UUID, lock: bool = True
 ) -> tuple[AuthSession, User]:
