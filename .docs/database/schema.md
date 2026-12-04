@@ -88,7 +88,7 @@ User-level configuration, accessibility profile, proactive assistance, and priva
 | `proactive_sensitivity` | `VARCHAR(20)` | NO | `'medium'` | `low`, `medium`, `high` |
 | `data_protection_mode` | `BOOLEAN` | NO | `TRUE` | Feature H: Block sensitive PII/secrets outbound by default |
 | `privacy_mode_enabled` | `BOOLEAN` | NO | `FALSE` | Global toggle to prevent reading history logs (see Privacy Mode Matrix below) |
-| `personalization_consent` | `BOOLEAN` | NO | `FALSE` | ADR-017 opt-in for using `reading_history`/AI interactions for personalization; independent of `privacy_mode_enabled`; revocation sets FALSE without deleting stored data; re-read under the user lock before any personalization use (planned — BE-23; migration `0007` not yet implemented) |
+| `personalization_consent` | `BOOLEAN` | NO | `FALSE` | ADR-017 opt-in for using `reading_history`/AI interactions for personalization; independent of `privacy_mode_enabled`; revocation sets FALSE without deleting stored data; re-read under the user lock before any personalization use (**Live since BE-23**; migration `0009_add_personalization_consent`) |
 | `blacklisted_domains` | `JSONB` | NO | `'[]'` | List of domain patterns to ignore (Domain Blacklist Policy; no domain whitelist exists — blacklist is the only domain-level control) |
 | `version` | `INTEGER` | NO | `1` | Optimistic lock version for multi-device sync (Feature J) |
 | `updated_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Last settings update |

@@ -8,6 +8,8 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import select
 
+from app.core import middleware
+from app.core.config import get_settings
 from app.models.quiz import QuizRecord
 from tests.integration.test_ai_quiz_oauth_admin import QUIZ, SOURCE, store_key
 
@@ -300,9 +302,13 @@ async def test_submitted_quiz_stays_non_retryable(
 
 @pytest.mark.asyncio
 async def test_quiz_reads_use_general_bucket_not_ai(
-    system: SimpleNamespace, wire
+    system: SimpleNamespace, wire, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     account = await system.account()
+    # Pin the AI bucket to 30 regardless of runner env so the 31st request
+    # deterministically trips 429 while quiz reads stay on the general bucket.
+    cfg = get_settings().model_copy(update=dict(ai_requests_per_minute=30))
+    monkeypatch.setattr(middleware, "get_settings", lambda: cfg)
     # Exhaust the AI bucket (30/min) with rejected generation attempts.
     codes = set()
     for _ in range(31):

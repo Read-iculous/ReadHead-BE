@@ -1,6 +1,7 @@
 """Source-grounded AI orchestration with short DB transactions and SSE lifetime cleanup."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -34,9 +35,22 @@ from app.services.privacy_service import enforce
 
 logger = logging.getLogger(__name__)
 
+
+def paragraph_fingerprint(text: str) -> str:
+    """Hash the whitespace-normalized paragraph for the proactive dedup cache.
+
+    Normalization collapses runs of whitespace and casefolds, so the same
+    paragraph re-read from the page (whitespace drift, capitalization) still
+    dedups, while any real content change produces a distinct key.
+    """
+    normalized = " ".join(text.split()).casefold()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
 HEARTBEAT_FRAME = ": hb\n\n"
 HEARTBEAT_INTERVAL = 8
 STALL_LIMIT = 45
+# 5-minute per-(user, paragraph) dedup window for proactive suggestions (BE-23).
+PROACTIVE_DEDUP_TTL_SECONDS = 300
 
 
 @dataclass
@@ -519,12 +533,20 @@ async def proactive(principal: Principal, data: ProactiveSuggestRequest) -> dict
             or data.dwell_time_seconds < threshold
         ):
             return {"data": {"has_suggestion": False}}
+    paragraph_hash = paragraph_fingerprint(data.paragraph_text)
+    # Redis TTL dedup (ISSUE-043): a repeated paragraph re-dispatches nothing for
+    # 5 minutes; degraded Redis silently skips both the check and the write.
+    if await redis.proactive_seen(str(principal.user_id), paragraph_hash):
+        return {"data": {"has_suggestion": False}}
     hint = await complete_source(
         principal,
         data.page_url,
         data.paragraph_text,
         "Return one short optional hint (at most two sentences) about the hardest concept. Do not perform any action.",
         data.bypass_protection,
+    )
+    await redis.proactive_mark(
+        str(principal.user_id), paragraph_hash, PROACTIVE_DEDUP_TTL_SECONDS
     )
     return {
         "data": dict(

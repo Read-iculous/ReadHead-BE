@@ -97,6 +97,7 @@ class UserSettingResponse(PublicModel):
     proactive_sensitivity: str
     data_protection_mode: bool
     privacy_mode_enabled: bool
+    personalization_consent: bool
     blacklisted_domains: list[str]
     version: int
     updated_at: datetime

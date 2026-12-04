@@ -37,7 +37,9 @@ alembic current
 | `0004_nullable_default_provider` | Allow `user_settings.default_provider` to be NULL so `DELETE /api-keys/{provider}` can reset a matching default (endpoints §4.3, implemented 2026-11-29). Downgrade repoints NULL rows at `gemini` and restores NOT NULL. **Note**: this revision takes the next free number after the three applied revisions; the docs-only BE-19–BE-27 revisions are numbered `0005`–`0009` (renumbered 2026-11-29 to avoid colliding with this revision). | `user_settings` | Implemented; apply to the project database with `alembic upgrade head` |
 | `0005_email_verification_tokens` | Add hashed-at-rest single-use token tables for mandatory email verification and password reset (SHA-256 hex digests of 256-bit URL-safe tokens; unique `token_hash`, `expires_at`, nullable `used_at`, indexes on `user_id` and `token_hash`, FK cascade to `users`). Note: the revision id is `0005_email_verification_tokens` (the documented `0005_add_email_verification_and_password_reset_tokens` exceeded the `alembic_version` varchar(32) column). | `email_verification_tokens`, `password_reset_tokens` | Implemented (BE-19, 2026-11-29); upgrade/downgrade/upgrade roundtrip passed |
 | `0006_add_usage_daily` | Add the daily AI usage aggregate table (unique `[user_id, date, provider, model]`, upsert-increment counters for `request_count`, `input_tokens`, `output_tokens`; FK cascade to `users`). | `usage_daily` | Implemented (BE-20); `alembic upgrade head` / `downgrade -1` / `upgrade head` verified |
-| `0007_language_consent_and_quiz_history` | Add `user_settings.ui_language` (VARCHAR(10) NOT NULL DEFAULT 'vi') and `user_settings.personalization_consent` (BOOLEAN NOT NULL DEFAULT FALSE); add `quiz_records.submitted_at` (TIMESTAMPTZ NULL) and `quiz_records.page_title` (VARCHAR(500) NULL); add indexes `idx_quiz_records_user_score (user_id, score)` (the `idx_quiz_records_user_created (user_id, created_at)` index already exists from `0001_initial_schema`). Additive columns/indexes only; no data backfill required (`total_questions` remains derived from the existing JSONB payload). | `user_settings`, `quiz_records` | Docs complete; NOT implemented (BE-23, BE-22) |
+| `0007_add_ui_language` | Add `user_settings.ui_language` (VARCHAR(10) NOT NULL DEFAULT 'vi') — the extension UI language (`vi`/`en`), separate from `target_language`. Additive only; no backfill. | `user_settings` | Implemented (BE-21) |
+| `0008_quiz_history` | Add `quiz_records.submitted_at` (TIMESTAMPTZ NULL) and `quiz_records.page_title` (VARCHAR(500) NULL); index `idx_quiz_records_user_score (user_id, score)`. `total_questions` stays derived from the `questions_payload` JSONB. | `quiz_records` | Implemented (BE-22) |
+| `0009_add_personalization_consent` | Add `user_settings.personalization_consent` (BOOLEAN NOT NULL DEFAULT FALSE) — ADR-017 opt-in for personalization use of reading/AI data; independent of `privacy_mode_enabled`. Additive only; no backfill. Downgrade drops the column. | `user_settings` | Implemented (BE-23, 2026-12-04) |
 | `0008_drop_reading_history_bookmark` | Drop the unused `reading_history.is_bookmarked` column (bookmarks are not a backend feature). Destructive-but-safe: the column is dropped with its default; no other table or index changes. Downgrade re-adds the column (`BOOLEAN NOT NULL DEFAULT FALSE`). | `reading_history` | Docs complete; NOT implemented (BE-26) |
 | `0009_admin_audit_and_user_search` | Add the `admin_audit_logs` table (UUID PK, `actor_user_id` FK users cascade, nullable `target_user_id` FK users set-null, `action` VARCHAR(50), `details` JSONB, nullable `request_id`, `created_at`; indexes `(actor_user_id, created_at DESC)` and `(target_user_id)`). Fully additive — new table only; the §9.2 `search` ILIKE parameter needs no schema change. | `admin_audit_logs` | Docs complete; NOT implemented (BE-27) |
 
@@ -76,11 +78,11 @@ Revisions are implemented in `alembic/versions/0001_initial_schema_create_all_tw
 - **Status**: Implemented — verified with `upgrade head` / `downgrade -1` / `upgrade head`.
 
 
-## Planned — Personalization consent (BE-23, NOT yet implemented)
+## Personalization consent (BE-23, implemented 2026-12-04)
 
-- **Revision**: a follow-up revision after `0008_quiz_history`.
-- **Design**: One nullable-safe column on `user_settings` (`personalization_consent BOOLEAN NOT NULL DEFAULT FALSE`). No data backfill; existing rows take the default. See `.docs/development/tasks.md` (BE-23) and ADR-017.
-- **Status**: Documented contract only.
+- **Revision**: `0009_add_personalization_consent`, following `0008_quiz_history`.
+- **Design**: One additive column on `user_settings` (`personalization_consent BOOLEAN NOT NULL DEFAULT FALSE`). No data backfill; existing rows take the default. See `.docs/development/tasks.md` (BE-23) and ADR-017.
+- **Status**: Implemented — verify with `upgrade head` / `downgrade -1` / `upgrade head`.
 
 
 ## Planned — Drop `reading_history.is_bookmarked` (BE-26, NOT yet implemented)

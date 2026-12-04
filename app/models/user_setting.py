@@ -65,6 +65,9 @@ class UserSetting(Identity, Updated, Base):
     privacy_mode_enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false")
     )
+    personalization_consent: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
     blacklisted_domains: Mapped[list] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )
