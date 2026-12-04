@@ -527,7 +527,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Error codes**: `422 VALIDATION_ERROR` (missing/bad dates or range over 366 days). Rate bucket: general API bucket.
 - **Status**: **Live since BE-24** (see `implementation-status.md`).
 
-### 3.9 PATCH `/api/v1/users/me/password` (Change Password — BE-29, planned)
+### 3.9 PATCH `/api/v1/users/me/password` (Change Password — Live since BE-29)
 - **Description**: Change the password of a password account (ADR-022, auth-flow §2.10). The `current_password` is verified with the same constant-time discipline as login (bcrypt under the shared comparison policy; no timing or existence oracle). On success the bcrypt hash is updated and **every `auth_sessions` row of the user EXCEPT the current one is revoked with reason `security`** (mechanism of auth-flow §2.5): all other devices must sign in again, while the calling session and its refresh chain stay alive without re-authentication.
 - **Password rule**: identical to registration — `new_password` accepts 8–72 UTF-8 bytes, NUL (`U+0000`) rejected; complexity (mixed case, digit, symbol) is RECOMMENDED but not server-enforced. Violations return `422 VALIDATION_ERROR` with `field="new_password"` **before** any verification or write.
 - **OAuth-only accounts**: an account without a `hashed_password` (social login only) has no password to change and returns `400 NO_PASSWORD_SET` with guidance pointing to the admin reset-link flow (§9.5) for first-time password setup. No session is revoked. Setting an initial password in-app is out of MVP scope (project-overview §6).
@@ -545,7 +545,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   {"data": null, "message": "Password changed. Other devices have been signed out."}
   ```
 - **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password` — no hash change, no revocation; consistent with login §2.2 and change-email §3.5), `400 NO_PASSWORD_SET` (OAuth-only account), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL).
-- **Status**: planned — BE-29; not yet implemented (see `implementation-status.md`).
+- **Status**: **Live since BE-29** (see `implementation-status.md`).
 
 ---
 

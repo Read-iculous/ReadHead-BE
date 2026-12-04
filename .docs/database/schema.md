@@ -254,7 +254,7 @@ Append-only behavioral metadata of administrative actions: who changed which acc
 | `id` | `UUID` | NO | `gen_random_uuid()` | Primary Key |
 | `actor_user_id` | `UUID` | NO | — | FK -> `users.id` (ON DELETE CASCADE); the admin (or CLI service identity) who performed the action |
 | `target_user_id` | `UUID` | YES | NULL | FK -> `users.id` (ON DELETE SET NULL); affected account, NULL for CLI-wide actions |
-| `action` | `VARCHAR(50)` | NO | — | Enum: `user_status_changed`, `password_reset_link_sent`, `role_promoted_cli`, ... |
+| `action` | `VARCHAR(50)` | NO | - | Enum: `user_status_changed`, `password_reset_link_sent`, `role_promoted_cli`, `password_changed` (BE-29), ... |
 | `details` | `JSONB` | NO | `'{}'` | Action payload, e.g. `{"old_status": "active", "new_status": "banned"}` |
 | `request_id` | `VARCHAR(64)` | YES | NULL | Correlation ID from the HTTP request; NULL for CLI-written rows |
 | `created_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Action timestamp |

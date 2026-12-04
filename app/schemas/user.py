@@ -104,3 +104,16 @@ class UserUpdateRequest(RequestModel):
         if any(getattr(self, key) is None for key in self.model_fields_set):
             raise ValueError("Profile fields cannot be null")
         return self
+
+
+class PasswordChangeRequest(RequestModel):
+    """Change-password request; new_password follows the registration rule (§3.9)."""
+
+    current_password: SecretStr = Field(min_length=1, max_length=72)
+    new_password: SecretStr = Field(min_length=8, max_length=72)
+
+    @field_validator("current_password", "new_password")
+    @classmethod
+    def password_bytes(cls, value: SecretStr) -> SecretStr:
+        """Bound both secrets before bcrypt can truncate or reject oversized input."""
+        return validate_bcrypt_password(value)
