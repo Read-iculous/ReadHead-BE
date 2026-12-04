@@ -1,10 +1,10 @@
 # Performance Test Plan (VT-13)
 
-> **Status**: Plan document only — no code or test assets are delivered by this file.
-> **Every quantitative threshold in this document is marked DRAFT — pending approval.**
-> Per the SRS (NFR-PER-04, SYS-QLT-PER-006, §5 release checklist item 4), performance
-> thresholds take effect **only after explicit approval**. Until approved, they are
-> baseline targets for measurement and must **not** be used as acceptance criteria.
+> **Status**: Approved (2026-12-04, BE-33) — the §2 thresholds P-01…P-08 are **approved**
+> by the project owner per NFR-PER-04 and the SRS §5 release checklist (item 4:
+> "Phê duyệt các ngưỡng hiệu năng"). The executable harness assets live in
+> `tests/performance/` (see `.docs/development/commands.md` for run instructions).
+> Any later threshold change requires a new approval entry in the decision log.
 
 ## 1. Objective & Traceability
 
@@ -16,9 +16,9 @@ and its browser extension client are measured.
 | VT-13 | NFR-PER-01–06 — "Measure latency, resources and capacity according to **approved** performance thresholds" (T, A) | Scenarios in §4 + metric definitions in §2/§3 |
 | NFR-PER-01–02 | Status feedback and async handling so waiting does not block the reading UI | SSE scenario S1 measures time-to-first-token and UI-visible feedback latency |
 | NFR-PER-03 | No unintended duplicate request submission | Scenario S2 includes an idempotency check (duplicate submissions do not multiply load) |
-| NFR-PER-04 | Target response times per task type, defined as **separate, approved** thresholds | §2 proposes per-task-type thresholds (DRAFT) |
+| NFR-PER-04 | Target response times per task type, defined as **separate, approved** thresholds | §2 defines per-task-type thresholds (approved 2026-12-04) |
 | NFR-PER-05 | Evaluation must cover short content, long content and provider-error cases | S1/S4/S5 vary payload size; S6 covers degraded upstream/infra behavior |
-| NFR-PER-06 | Browser and backend resource usage evaluated under an **approved** target load | S1/S7 measure memory/CPU; load levels here are proposals until approved |
+| NFR-PER-06 | Browser and backend resource usage evaluated under an **approved** target load | S1/S7 measure memory/CPU; load levels are the approved baseline load |
 | SYS-QLT-PER-001–002 | Responsiveness and honest waiting states | Measured via first-token latency and status-transition observations |
 | SYS-QLT-PER-003 | Distinguish Extension/Backend/AI Service time from external provider/network wait | §3 method separates local-service latency from end-to-end (provider-inclusive) latency |
 | SYS-QLT-PER-004 | Large-content handling or explicit limits | S4 (50 MB export) and S3 (10k tombstones) exercise large payloads |
@@ -29,17 +29,19 @@ and its browser extension client are measured.
 sufficient to fix quantitative performance thresholds. Representative MVP operations
 (open the panel, submit an AI request, receive a response, sync history) are measured
 first; the results are the baseline from which targets are set for the next iteration.
-Consequently, **all numbers in §2 are proposals**, not approved limits.
+The §2 values were calibrated against the first harness baselines and **approved on
+2026-12-04 (BE-33)**; the archived baseline run in `tests/performance/baseline/` is the
+reference point for future regressions.
 
-## 2. Proposed Thresholds (DRAFT — pending approval)
+## 2. Approved Thresholds (approved 2026-12-04, BE-33)
 
-> These values are **DRAFT — pending approval** by the project owner per NFR-PER-04
-> and SRS §5 (release checklist item 4: "Phê duyệt các ngưỡng hiệu năng"). They are
-> informed by existing documented budgets (e.g., FE-24 content-script budget) and by
-> implemented behavior (e.g., the 2-streams-per-user admission limit), but none has
-> been approved as an acceptance threshold.
+> These values are **APPROVED** by the project owner per NFR-PER-04 and the SRS §5
+> release checklist (item 4: "Phê duyệt các ngưỡng hiệu năng") on **2026-12-04 (BE-33)**.
+> They were informed by existing documented budgets (e.g., FE-24 content-script budget)
+> and by implemented behavior (e.g., the 2-streams-per-user admission limit). The
+> approval record is mirrored in `.docs/development/implementation-status.md`.
 
-| # | Metric | Proposed target (DRAFT) | Basis / rationale | Maps to |
+| # | Metric | Approved target (2026-12-04) | Basis / rationale | Maps to |
 |---|---|---|---|---|
 | P-01 | SSE first-token latency (end-to-end, **including upstream provider**) | ≤ 2 s p50 / ≤ 5 s p95 | Covers the full user-visible wait from `POST /ai/stream` to the first text token; provider time is included because users cannot distinguish it (NFR-PER-01) | NFR-PER-01/04, SYS-QLT-PER-001 |
 | P-02 | SSE token throughput | Baseline measurement only in MVP; provisional informational floor ≥ 10 tokens/s per active stream | Dominated by the external provider (SYS-QLT-PER-003); measuring baseline before fixing a target, per SYS-QLT-PER-006 | SYS-QLT-PER-003/006 |
@@ -52,14 +54,16 @@ Consequently, **all numbers in §2 are proposals**, not approved limits.
 
 Rules:
 
-- A metric marked **DRAFT** is reported as a measurement with comparison against the
-  proposed value; it never produces a Pass/Fail acceptance verdict until approved.
+- The §2 values are approved acceptance thresholds; a measured value beyond its
+  target is an acceptance **failure** (previously a DRAFT metric could only report).
+- A metric may still be reported as a pure baseline measurement when its approved
+  target is explicitly "Baseline measurement only" (P-02).
 - End-to-end (provider-inclusive) metrics (P-01, P-02, P-08) are reported alongside
   provider-excluded timings so SYS-QLT-PER-003's separation is preserved.
 
 ## 3. Method
 
-### 3.1 Tools (proposed)
+### 3.1 Tools (approved decision below)
 
 | Tool | Purpose |
 |---|---|
@@ -68,6 +72,12 @@ Rules:
 
 Final tool selection is itself subject to approval; either combination satisfies the
 measurement requirements below.
+
+> **Tool decision (approved 2026-12-04, BE-33)**: the harness is implemented in
+> **Python (asyncio + httpx)** at `tests/performance/` — Python-native glue was chosen
+> over k6 so the harness reuses the project's existing virtualenv, the synthetic
+> provider wire fixture and the in-process server bootstrap with zero new toolchain
+> dependencies. Metrics semantics (p50/p95/max, request-ID correlation) follow §3.3.
 
 ### 3.2 Environment
 
@@ -91,9 +101,10 @@ measurement requirements below.
   sensitive content (respecting `FR-OPS-03` log hygiene).
 - For each metric, record: environment profile, commit hash, data volume, p50/p95/max,
   and the number of samples. Raw timing dumps are kept with the run report.
-- **Reproducibility**: each scenario below states its exact command shape. Harness
-  scripts, once implemented, live outside this documentation task; until then the
-  scenario descriptions are the executable specification.
+- **Reproducibility**: each scenario below states its exact command shape. The
+  implemented harness lives at `tests/performance/` (BE-33); run instructions are in
+  `.docs/development/commands.md`, and the archived baseline run is in
+  `tests/performance/baseline/`.
 
 ## 4. Scenarios
 
@@ -111,8 +122,7 @@ measurement requirements below.
 
 - **Production APM / observability tooling** — deferred per `SYS-FUN-062`; this plan
   covers pre-production measurement only, not runtime monitoring dashboards.
-- **Acceptance decisions** — thresholds marked DRAFT must not be used to accept or
-  reject a release. Approval is tracked in the SRS release checklist (§5, item 4).
+- **Acceptance decisions** — the approved §2 thresholds are the acceptance criteria; the approval record lives in this document (§2), `implementation-status.md` and the SRS release checklist (§5, item 4).
 - **Real paid provider load runs** — never used for baseline or acceptance numbers;
   optional informational runs only (no automatic retries, per ADR-009 discipline).
 - **Browser rendering performance** of host websites (out of backend scope; FE-24

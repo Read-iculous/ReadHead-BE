@@ -51,6 +51,24 @@ pytest tests/integration/
 pytest tests/integration/test_ai_quiz_oauth_admin.py tests/integration/test_account_cache_url_refresh_errors.py tests/integration/test_concurrency_privacy_review.py tests/integration/test_send_disconnect_domain_password.py -v
 ```
 
+### 3.1 Performance harness (BE-33, VT-13) & AI evaluation assets (VT-18)
+```bash
+# Performance harness, scenarios S1-S7 against the local compose stack
+# (approved sizes via --full: 50 VUs S1, 200 rps S2, 30-min S7 soak)
+$env:READHEAD_FULL_INTEGRATION="1"
+$env:DATABASE_URL="postgresql+asyncpg://readhead_user:readhead_password@localhost:5432/readhead_db"
+$env:REDIS_URL="redis://localhost:6379/0"
+.venv\Scripts\python.exe tests\performance\run_scenarios.py --out .test-reports\perf
+# Archived baseline: tests/performance/baseline/
+
+# Rebuild the groundedness dataset (deterministic; only with review)
+.venv\Scripts\python.exe tests\evaluation\build_dataset.py
+
+# VT-18 §4.2 semi-automated pre-check of a scored run file
+.venv\Scripts\python.exe tests\evaluation\precheck.py tests\evaluation\runs\<run>.jsonl
+# Human scoring follows tests/evaluation/rubric.md (approved thresholds AI-01..AI-04)
+```
+
 ## 4. Code Quality, Formatting & Linting
 ```bash
 # Format code with Black
