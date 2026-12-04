@@ -4,7 +4,6 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
-    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -12,7 +11,6 @@ from sqlalchemy import (
     String,
     Text,
     func,
-    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,9 +30,6 @@ class ReadingHistory(Identity, Base):
     cached_summary: Mapped[str | None] = mapped_column(Text)
     reading_time_seconds: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0"
-    )
-    is_bookmarked: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false")
     )
     visited_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

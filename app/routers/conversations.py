@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Response
 
 from app.core.auth import Principal, get_current_user
 from app.schemas.common import PostgresText
+from app.schemas.reading import BulkDeleteResponse, ConversationRenameRequest
 from app.schemas.responses import (
     ConversationResponse,
     Envelope,
@@ -56,3 +57,23 @@ async def remove(id: UUID, current: Principal = Depends(get_current_user)) -> Re
     """Soft delete a conversation and hide its messages."""
     await conversation_service.delete_conversation(current, id)
     return Response(status_code=204)
+
+
+@router.delete("", response_model=Envelope[BulkDeleteResponse])
+async def bulk_remove(current: Principal = Depends(get_current_user)) -> dict:
+    """Tombstone all non-streaming conversations (BE-26, §7.3a)."""
+    return await conversation_service.bulk_delete(current)
+
+
+@router.patch(
+    "/{id}",
+    response_model=Envelope[ConversationResponse],
+    response_model_exclude_none=False,
+)
+async def rename(
+    id: UUID,
+    data: ConversationRenameRequest,
+    current: Principal = Depends(get_current_user),
+) -> dict:
+    """Rename a conversation and emit a sync update (BE-26, §7.3b)."""
+    return await conversation_service.rename_conversation(current, id, data)

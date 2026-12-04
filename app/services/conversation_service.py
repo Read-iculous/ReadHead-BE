@@ -11,6 +11,8 @@ from app.core.database import transaction
 from app.core.exceptions import AppException
 from app.models.conversation import Conversation, Message
 from app.schemas.ai import BindRequest
+from app.schemas.common import public
+from app.schemas.reading import ConversationRenameRequest
 from app.services.common import (
     CONVERSATION_FIELDS,
     MESSAGE_FIELDS,
@@ -56,7 +58,14 @@ async def messages(
 
 
 async def delete_conversation(principal: Principal, cid: UUID) -> None:
-    """Soft delete and retain the tombstone for cross-device sync."""
+    """Soft delete and retain the tombstone for cross-device sync (§7.3)."""
+    uid = str(principal.user_id)
+    if await redis.stream_active(uid, str(cid)):
+        # Tokens are being streamed in some tab; the client must stop it
+        # first. No tombstone is written by the rejected request.
+        raise AppException(
+            409, "CONVERSATION_BUSY", "Conversation or stream limit is busy"
+        )
     async with transaction() as db:
         stamp = await sync_stamp(db, principal.user_id)
         row = await owned(
@@ -65,6 +74,54 @@ async def delete_conversation(principal: Principal, cid: UUID) -> None:
         row.is_deleted = True
         row.version += 1
         row.updated_at = stamp
+
+
+async def bulk_delete(principal: Principal) -> dict:
+    """Tombstone every non-streaming conversation at once (§7.3a, FR-HIS-05).
+
+    Conversations holding an active stream lease are skipped, not failed.
+    Already-tombstoned rows are never counted again, so re-runs are
+    idempotent. reading_history is untouched (anonymization contract
+    of §7.6 stays with DELETE /reading/history).
+    """
+    uid = str(principal.user_id)
+    async with transaction() as db:
+        stamp = await sync_stamp(db, principal.user_id)
+        rows = (
+            await db.scalars(
+                select(Conversation).where(
+                    Conversation.user_id == principal.user_id,
+                    Conversation.is_deleted.is_(False),
+                )
+            )
+        ).all()
+        streaming = await redis.active_stream_ids(uid)
+        deleted = 0
+        skipped = 0
+        for row in rows:
+            if str(row.id) in streaming:
+                skipped += 1
+                continue
+            row.is_deleted = True
+            row.version += 1
+            row.updated_at = stamp
+            deleted += 1
+    return {"data": {"deleted_count": deleted, "skipped_streaming": skipped}}
+
+
+async def rename_conversation(
+    principal: Principal, cid: UUID, data: ConversationRenameRequest
+) -> dict:
+    """Update the title and emit a sync update event (§7.3b)."""
+    async with transaction() as db:
+        stamp = await sync_stamp(db, principal.user_id)
+        row = await owned(
+            db, Conversation, cid, principal.user_id, "CONVERSATION_NOT_FOUND", True
+        )
+        row.title = data.title
+        row.version += 1
+        row.updated_at = stamp
+        return {"data": public(row, CONVERSATION_FIELDS)}
 
 
 async def bind(principal: Principal, cid: UUID, data: BindRequest) -> dict:

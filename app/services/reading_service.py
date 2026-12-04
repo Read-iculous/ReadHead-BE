@@ -6,13 +6,19 @@ from uuid import UUID
 from sqlalchemy import delete, func, select, update
 
 from app.core.auth import Principal
+from app.core.config import get_settings
 from app.core.database import transaction
+from app.core.exceptions import AppException
 from app.core.privacy.domain_filter import blocked
 from app.models.conversation import Conversation
 from app.models.highlight import Highlight
 from app.models.reading_history import ReadingHistory
 from app.schemas.common import public
-from app.schemas.reading import HighlightCreate, ReadingHistoryCreate
+from app.schemas.reading import (
+    HighlightCreate,
+    HighlightPatchRequest,
+    ReadingHistoryCreate,
+)
 from app.services.common import (
     HIGHLIGHT_FIELDS,
     HISTORY_FIELDS,
@@ -146,14 +152,53 @@ async def clear_history(principal: Principal) -> None:
 
 
 async def create_highlight(principal: Principal, data: HighlightCreate) -> dict:
-    """Persist an explicit Save Highlight action even in Privacy Mode."""
+    """Persist an explicit Save Highlight action even in Privacy Mode (§7.7)."""
+    settings = get_settings()
     async with transaction() as db:
         stamp = await sync_stamp(db, principal.user_id)
+        # Per-page cap (§7.7): 200 non-deleted highlights per page_url;
+        # duplicates are allowed, only the count is capped.
+        if data.page_url:
+            count = await db.scalar(
+                select(func.count())
+                .select_from(Highlight)
+                .where(
+                    Highlight.user_id == principal.user_id,
+                    Highlight.is_deleted.is_(False),
+                    Highlight.page_url == data.page_url,
+                )
+            )
+            if count is not None and count >= settings.highlight_max_per_page:
+                raise AppException(
+                    422,
+                    "VALIDATION_ERROR",
+                    f"Page already holds {count} highlights",
+                    "page_url",
+                )
         row = Highlight(
             user_id=principal.user_id, updated_at=stamp, **data.model_dump()
         )
         db.add(row)
         await db.flush()
+        return {"data": public(row, HIGHLIGHT_FIELDS)}
+
+
+async def patch_highlight(
+    principal: Principal, entity_id: UUID, data: HighlightPatchRequest
+) -> dict:
+    """Edit user_note/color and emit a sync update event (§7.9a)."""
+    values = data.model_dump(exclude_unset=True)
+    if not values:
+        raise AppException(422, "VALIDATION_ERROR", "No mutable field supplied")
+    async with transaction() as db:
+        stamp = await sync_stamp(db, principal.user_id)
+        row = await owned(
+            db, Highlight, entity_id, principal.user_id, "HIGHLIGHT_NOT_FOUND", True
+        )
+        for name, value in values.items():
+            setattr(row, name, value)
+        row.version += 1
+        row.updated_at = stamp
         return {"data": public(row, HIGHLIGHT_FIELDS)}
 
 

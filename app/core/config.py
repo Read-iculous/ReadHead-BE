@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     insight_top_domains: int = Field(5, ge=1)
     insight_recent_limit: int = Field(10, ge=1)
     insight_proactive_range_days: int = Field(90, ge=1)
+    highlight_max_per_page: int = Field(200, ge=1)
     export_size_warning_bytes: int = Field(52428800, ge=1)
     export_requests_per_minute: int = Field(5, ge=1)
 

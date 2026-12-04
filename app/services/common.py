@@ -78,7 +78,6 @@ HISTORY_FIELDS = (
     "page_title",
     "cached_summary",
     "reading_time_seconds",
-    "is_bookmarked",
     "visited_at",
 )
 
