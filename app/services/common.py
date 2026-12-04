@@ -119,6 +119,19 @@ async def settings_for(db: AsyncSession, user_id: UUID) -> UserSetting:
     return row
 
 
+def parse_utc_range(start, end) -> tuple:
+    """Validate required UTC date bounds and enforce the 366-day ceiling."""
+    if start is None or end is None:
+        raise AppException(422, "VALIDATION_ERROR", "Both from and to are required")
+    if end < start:
+        raise AppException(422, "VALIDATION_ERROR", "to must not precede from")
+    if (end - start).days > 366:
+        raise AppException(
+            422, "VALIDATION_ERROR", "Date range must not exceed 366 days"
+        )
+    return start, end
+
+
 def settings_values(row: UserSetting, values: dict) -> dict:
     """Normalize settings mutations identically for PATCH and sync push."""
     from app.core.ai.factory import DEFAULT_MODELS

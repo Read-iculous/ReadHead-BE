@@ -525,7 +525,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - **Error codes**: `422 VALIDATION_ERROR` (missing/bad dates or range over 366 days). Rate bucket: general API bucket.
-- **Status**: planned — BE-24; not yet implemented (see `implementation-status.md`).
+- **Status**: **Live since BE-24** (see `implementation-status.md`).
 
 ### 3.9 PATCH `/api/v1/users/me/password` (Change Password — BE-29, planned)
 - **Description**: Change the password of a password account (ADR-022, auth-flow §2.10). The `current_password` is verified with the same constant-time discipline as login (bcrypt under the shared comparison policy; no timing or existence oracle). On success the bcrypt hash is updated and **every `auth_sessions` row of the user EXCEPT the current one is revoked with reason `security`** (mechanism of auth-flow §2.5): all other devices must sign in again, while the calling session and its refresh chain stay alive without re-authentication.
@@ -747,14 +747,28 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     }
   }
   ```
-- **Insight-driven enrichment (Comprehension Insight, ADR-018 — optional field, planned — BE-24)**: The response MAY include an optional `insight` object `{domain_difficulty, suggested_action}` when the backend's on-the-fly per-domain aggregate (computed exactly like `GET /users/me/reading-insights`, §3.8) indicates elevated difficulty for the current domain. **The `insight` field itself is planned — BE-24 and not yet implemented**; the plain hint behavior above is implemented. Rules:
+- **Insight-driven enrichment (Comprehension Insight, ADR-018 — optional field, Live since BE-24)**: The response MAY include an optional `insight` object `{domain_difficulty, suggested_action}` when the backend's on-the-fly per-domain aggregate (computed exactly like `GET /users/me/reading-insights`, §3.8, over the trailing `INSIGHT_PROACTIVE_RANGE_DAYS` window, default 90 days) indicates elevated difficulty (`medium`/`high`) for the current domain. `suggested_action` is `"quiz"` for elevated signals. Rules:
   - **Consent gate**: `insight` is added **ONLY** when `personalization_consent == true`, re-read under the user row lock at request time (ADR-017). Without consent the field is never present — the plain hint still works, since it does not use personal data.
   - **Daily cap**: insight enrichment is capped at **2 per day per domain** (configurable; Redis counter with 24h TTL). When the cap is reached, `insight` is omitted but the ordinary hint still functions per the existing dedup rules.
-  - **Dismissal memory**: If the user dismisses this insight-type suggestion, a Redis TTL cache (24h) suppresses further insight enrichment for that (user, domain) — separate from the 5-minute paragraph dedup cache, which continues to govern the plain hint.
+  - **Dismissal memory**: If the user dismisses this insight-type suggestion via `POST /ai/proactive/dismiss` (§5.3a), a Redis TTL cache (24h) suppresses further insight enrichment for that (user, domain) — separate from the 5-minute paragraph dedup cache, which continues to govern the plain hint.
   - **Privacy Mode**: no new signals are recorded and the aggregate reads only previously stored rows; without consent or with insufficient data the field is simply absent.
+  - **Cap accounting**: the daily cap is consumed only when a suggestion actually completes with the `insight` field attached — upstream errors and plain (unenriched) hints never spend cap quota. Cap and dismissal are checked before the provider dispatch; both are Redis-only and silently skipped in degraded mode.
 - **Blacklisted domain**: a `page_url` whose host matches the user's domain blacklist returns `400 DOMAIN_BLOCKED_BY_PRIVACY` before any LLM dispatch — the same non-bypassable domain-level control as §5.1.
 - **Rate bucket**: shares the **AI bucket** (`AI_REQUESTS_PER_MINUTE`, 30/min default) with `/ai/stream` and quiz generate; exceeding it returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
 - **Error codes**: `400 DOMAIN_BLOCKED_BY_PRIVACY` (blacklisted domain), `422 VALIDATION_ERROR` (malformed body; the `dwell_time_seconds` upper bound is planned — BE-31), `502 UPSTREAM_AI_ERROR` / `502 UPSTREAM_QUOTA_EXCEEDED` (upstream faults; a provider-side 429 maps onto `UPSTREAM_QUOTA_EXCEEDED`, no new code), `429 RATE_LIMIT_EXCEEDED` (AI bucket, `Retry-After`).
+
+### 5.3a POST `/api/v1/ai/proactive/dismiss` (Insight Dismissal — BE-24, ADR-018)
+- **Description**: Report that the user dismissed an insight-type proactive suggestion for the current page's domain. The backend caches a 24h suppression for that `(user, domain)` via the Redis key `insight_dismissed:{user_id}:{domain}` (TTL 24h, idempotent — repeated calls refresh nothing beyond the existing window). Subsequent `POST /ai/proactive-suggest` responses for that domain omit the optional `insight` field for 24h while the plain hint continues to work. The call is intentional-noise tolerant: an unknown domain simply caches a suppression that never matches anything.
+- **Why the endpoint exists**: the FE only renders and dismisses the insight chip locally (its own 5-minute fatigue cooldown); the 24h BE-owned dismissal cache requires the client to report the dismissal — this endpoint is that report channel (docs gap closed 2026-12-04).
+- **Auth**: Required
+- **Request Body**:
+  ```json
+  { "page_url": "https://example.com/article" }
+  ```
+- **Response**: `204 No Content`
+- **Privacy**: Redis-only, never persisted to PostgreSQL, never part of `/sync`; degraded Redis mode makes the dismissal a no-op (enrichment resumes).
+- **Rate bucket**: **AI bucket** (same `AI_REQUESTS_PER_MINUTE` family as §5.3 — the dismissal accompanies an AI surface action; the FE calls it at most once per user dismissal).
+- **Status**: **Live since BE-24**.
 
 ### 5.4 POST `/api/v1/ai/feedback` (BR-15 — Evaluation & User Feedback)
 - **Description**: Submit a helpful/unhelpful rating or inaccuracy report for an AI response.
@@ -1195,7 +1209,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - `recent` is a short list of the latest `HistoryItem` rows within the range (bounded, e.g. 10 items).
   - Deleting history (`DELETE /reading/history`, §7.6) immediately removes the underlying rows, so aggregates reset on the next call — there is no cached snapshot to invalidate.
 - **Error codes**: `422 VALIDATION_ERROR` (missing/bad dates or range over 366 days).
-- **Status**: planned — BE-24; not yet implemented (see `implementation-status.md`).
+- **Status**: **Live since BE-24** (see `implementation-status.md`).
 
 ---
 

@@ -1,5 +1,6 @@
 """Reading history and explicit highlight storage routes."""
 
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -12,6 +13,7 @@ from app.schemas.responses import (
     HighlightResponse,
     PageData,
     ReadingHistoryResponse,
+    ReadingStatsResponse,
 )
 from app.services import reading_service
 
@@ -48,6 +50,20 @@ async def history(
 ) -> dict:
     """Read paginated visit logs."""
     return await reading_service.list_history(current, page, page_size, search)
+
+
+@router.get(
+    "/history/stats",
+    response_model=Envelope[ReadingStatsResponse],
+    response_model_exclude_none=False,
+)
+async def history_stats(
+    from_: date | None = Query(None, alias="from"),
+    to: date | None = None,
+    current: Principal = Depends(get_current_user),
+) -> dict:
+    """Read on-the-fly visit aggregates for a bounded UTC range (BE-24)."""
+    return await reading_service.history_stats(current, from_, to)
 
 
 @router.delete("/history", status_code=204)

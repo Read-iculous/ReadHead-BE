@@ -1,12 +1,11 @@
 """Quiz history, stats and detail review (BE-22, endpoints §6.3-6.5)."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
 
 from app.core import middleware
 from app.core.config import get_settings

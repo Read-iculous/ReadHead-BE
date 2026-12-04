@@ -41,18 +41,23 @@ All environment variables are loaded and validated at startup using Pydantic Set
 
 > **Note**: These variables are read by `app/core/config.py` since BE-19 (implemented 2026-11-29). With an empty `RESEND_API_KEY`/`MAIL_FROM_ADDRESS`, registration still succeeds (`verification_email_sent: false`) and verification cannot complete until delivery is configured.
 
-### Planned — BE-24 / BE-25 (not yet in config.py)
+### Insight thresholds — Live since BE-24
 
 | Variable Name | Required | Default Value | Description |
 |---|---|---|---|
-| `INSIGHT_QUIZ_WINDOW` | No | `5` | Number of recent submitted quizzes compared against the preceding window for the quiz-trend rule in `GET /users/me/reading-insights` (endpoints §3.8; planned — BE-24) |
-| `INSIGHT_DIFFICULTY_THRESHOLD` | No | `0.6` | Average score below which a declining quiz trend marks the domain's difficulty signal (endpoints §3.8; planned — BE-24) |
-| `INSIGHT_MIN_QUIZZES` | No | `2` | Minimum submitted quizzes per domain before `has_sufficient_data` becomes `true` (endpoints §3.8; planned — BE-24) |
-| `INSIGHT_MIN_TURNS` | No | `3` | Minimum user turns per domain before `has_sufficient_data` becomes `true` (endpoints §3.8; planned — BE-24) |
-| `INSIGHT_DAILY_CAP_PER_DOMAIN` | No | `2` | Maximum insight-enriched proactive responses per `(user, domain)` per 24h (Redis counter `insight_cap:{user_id}:{domain}`, TTL 24h); cap reached → the plain hint returns without the `insight` field (endpoints §5.3; ADR-018; planned — BE-24) |
+| `INSIGHT_QUIZ_WINDOW` | No | `5` | Number of recent submitted quizzes compared against the preceding window for the quiz-trend rule in `GET /users/me/reading-insights` (endpoints §3.8) |
+| `INSIGHT_DIFFICULTY_THRESHOLD` | No | `0.6` | Average score below which a declining quiz trend marks the domain's difficulty signal (endpoints §3.8) |
+| `INSIGHT_HIGH_DIFFICULTY_MARGIN` | No | `0.15` | Recent average below `threshold − margin` grades a declining domain `high` instead of `medium` (endpoints §3.8) |
+| `INSIGHT_ASSIST_RATE_THRESHOLD` | No | `2.0` | User-turns-per-visit ratio above which the assist frequency contributes a `low` signal on its own (endpoints §3.8; ADR-018 user-turn proxy) |
+| `INSIGHT_MIN_QUIZZES` | No | `2` | Minimum submitted quizzes per domain before `has_sufficient_data` becomes `true` (endpoints §3.8) |
+| `INSIGHT_MIN_TURNS` | No | `3` | Minimum user turns per domain before `has_sufficient_data` becomes `true` (endpoints §3.8) |
+| `INSIGHT_DAILY_CAP_PER_DOMAIN` | No | `2` | Maximum insight-enriched proactive responses per `(user, domain)` per 24h (Redis counter `insight_cap:{user_id}:{domain}`, TTL 24h); cap reached → the plain hint returns without the `insight` field (endpoints §5.3; ADR-018) |
+| `INSIGHT_TOP_DOMAINS` | No | `5` | Maximum `top_domains` entries returned by `GET /reading/history/stats` (endpoints §7.10) |
+| `INSIGHT_RECENT_LIMIT` | No | `10` | Maximum `recent` visits returned by `GET /reading/history/stats` (endpoints §7.10) |
+| `INSIGHT_PROACTIVE_RANGE_DAYS` | No | `90` | Trailing window over which the proactive path aggregates a domain's signal (endpoints §5.3; ADR-018) |
 | `EXPORT_SIZE_WARNING_BYTES` | No | `52428800` | Serialized-bundle size threshold (50 MB) above which the `GET /users/me/export` bundle header includes a `size_warning` advising file download instead of inline rendering (endpoints §3.6; planned — BE-25) |
 
-> **Note**: These variables are planned — BE-24/BE-25 and are **not yet defined in `app/core/config.py`**; they are silently ignored if supplied today (`extra="ignore"`). Threshold defaults are cross-checked against endpoints §3.8 and the export size contract in endpoints §3.6.
+> **Note**: the insight variables are **defined in `app/core/config.py` since BE-24** (2026-12-04). `EXPORT_SIZE_WARNING_BYTES` remains planned — BE-25 and is silently ignored if supplied today (`extra="ignore"`).
 
 ### Keyring Startup Validation and Rotation
 - A non-empty `ENCRYPTION_MASTER_KEYS` takes precedence; otherwise map `ENCRYPTION_MASTER_KEY` to `CURRENT_KEY_VERSION` as the single-key development fallback.
