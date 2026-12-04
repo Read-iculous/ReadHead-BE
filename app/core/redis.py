@@ -127,6 +127,28 @@ async def insight_cap_increment(uid: str, domain: str, ttl: int) -> None:
         pass
 
 
+async def stream_active(user_id: str, conversation_id: str) -> bool:
+    """True while a conversation holds an active stream lease (BE-26, §7.3)."""
+    try:
+        return bool(
+            await client.get(f"conversation_stream:{user_id}:{conversation_id}")
+        )
+    except RedisError:
+        return False
+
+
+async def active_stream_ids(user_id: str) -> set[str]:
+    """Conversation ids of the user's current stream leases (bulk skip, §7.3a)."""
+    try:
+        keys = await client.keys(f"conversation_stream:{user_id}:*")
+    except RedisError:
+        return set()
+    results = []
+    for key in keys:
+        results.append(key.rsplit(":", 1)[-1])
+    return set(results)
+
+
 async def purge_grace(sid: str) -> None:
     """Delete only exact keys in this session's grace-cache index."""
     try:

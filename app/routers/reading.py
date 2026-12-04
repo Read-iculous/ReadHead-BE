@@ -7,7 +7,11 @@ from fastapi import APIRouter, Depends, Query, Response
 
 from app.core.auth import Principal, get_current_user
 from app.schemas.common import PostgresText
-from app.schemas.reading import HighlightCreate, ReadingHistoryCreate
+from app.schemas.reading import (
+    HighlightCreate,
+    HighlightPatchRequest,
+    ReadingHistoryCreate,
+)
 from app.schemas.responses import (
     Envelope,
     HighlightResponse,
@@ -106,3 +110,17 @@ async def remove(id: UUID, current: Principal = Depends(get_current_user)) -> Re
     """Create a highlight tombstone for cross-device deletion."""
     await reading_service.delete_highlight(current, id)
     return Response(status_code=204)
+
+
+@router.patch(
+    "/highlights/{id}",
+    response_model=Envelope[HighlightResponse],
+    response_model_exclude_none=False,
+)
+async def edit_highlight(
+    id: UUID,
+    data: HighlightPatchRequest,
+    current: Principal = Depends(get_current_user),
+) -> dict:
+    """Edit a highlight's note/color and emit a sync update (BE-26, §7.9a)."""
+    return await reading_service.patch_highlight(current, id, data)

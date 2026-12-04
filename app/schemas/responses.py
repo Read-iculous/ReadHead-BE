@@ -217,5 +217,4 @@ class ReadingHistoryResponse(PublicModel):
     page_title: str | None
     cached_summary: str | None
     reading_time_seconds: int
-    is_bookmarked: bool
     visited_at: datetime

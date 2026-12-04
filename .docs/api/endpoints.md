@@ -1009,10 +1009,10 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 
 ### 7.3 DELETE `/api/v1/conversations/{id}`
 - **Description**: Soft delete a specific conversation session (`FR-HIS-04`). Sets `conversations.is_deleted = TRUE`, increments `version`, stamps `updated_at` through ADR-013, and generates a sync tombstone (retained for 30 days before permanent purging). Messages are automatically hidden.
-- **Delete-while-streaming**: If the conversation currently holds an active stream lease (tokens are being streamed in any tab), the delete is rejected with `409 CONVERSATION_BUSY`. The client must stop the active stream first (or await its completion) and retry the delete; no tombstone is written by the rejected request. (planned — BE-26; the current implementation does not yet enforce this)
+- **Delete-while-streaming**: If the conversation currently holds an active stream lease (tokens are being streamed in any tab), the delete is rejected with `409 CONVERSATION_BUSY`. The client must stop the active stream first (or await its completion) and retry the delete; no tombstone is written by the rejected request. (Live since BE-26)
 - **Auth**: Required
 - **Response**: `204 No Content`
-- **Error codes**: `404 CONVERSATION_NOT_FOUND` (unknown ID, foreign owner or already tombstoned), `409 CONVERSATION_BUSY` (active stream lease; planned — BE-26).
+- **Error codes**: `404 CONVERSATION_NOT_FOUND` (unknown ID, foreign owner or already tombstoned), `409 CONVERSATION_BUSY` (active stream lease; Live since BE-26).
 
 ### 7.3a DELETE `/api/v1/conversations` (Bulk Delete — FR-HIS-05)
 - **Description**: Tombstone **all** non-deleted conversations of the authenticated user in one call (FR-HIS-05). Every conversation receives the soft-delete treatment of §7.3: `is_deleted = TRUE`, `version = version + 1`, `updated_at` stamped through ADR-013, one sync tombstone per row (retained 30 days). Tombstones appear in `POST /sync/pull` exactly like per-item deletions, so other devices remove them through the normal sync path. Messages are automatically hidden.
@@ -1029,7 +1029,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - `deleted_count` — conversations tombstoned by this call; `skipped_streaming` — conversations left untouched because an active stream lease existed (may be `0`).
-- **Status**: planned — BE-26; not yet implemented (see `implementation-status.md`).
+- **Status**: **Live since BE-26** (see `implementation-status.md`).
 
 ### 7.3b PATCH `/api/v1/conversations/{id}` (Rename)
 - **Description**: Update a conversation's title. Sets `title`, increments `version`, stamps `updated_at` through ADR-013, and generates a sync `update` event so other devices receive the new title via `POST /sync/pull` (§8.1).
@@ -1043,7 +1043,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
 - **Response**: `200 OK` — updated `ConversationSummary` (§7.1 shape) with the new `title` and `updated_at`.
 - **Error codes**: `404 CONVERSATION_NOT_FOUND` (unknown ID, foreign owner or tombstoned), `422 VALIDATION_ERROR` (missing/empty/oversized title beyond `VARCHAR(255)`).
-- **Status**: planned — BE-26; not yet implemented (see `implementation-status.md`).
+- **Status**: **Live since BE-26** (see `implementation-status.md`).
 
 ### 7.4 POST `/api/v1/reading/history`
 - **Description**: Record a read article with dwell time and optional cached summary.
@@ -1095,7 +1095,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 7.7 POST `/api/v1/reading/highlights`
 - **Description**: Save selected text passage and optional personal note.
 - **URL bound**: `page_url` accepts at most **8,192 characters** (`PageSource.page_url`, `app/schemas/common.py`; schema §2.8 + ISSUE-034) — longer values return `422 VALIDATION_ERROR`.
-- **Per-page limit**: A page may hold at most **200 highlights**. When the count of non-deleted highlights for the same `page_url` already reaches 200, the request returns `422 VALIDATION_ERROR` with `field="page_url"` (the existing count is reported in the error detail). No new error code is introduced. Duplicated highlight text on a page is **allowed** — no dedup is applied. (planned — BE-26; the current implementation does not yet enforce this)
+- **Per-page limit**: A page may hold at most **200 highlights**. When the count of non-deleted highlights for the same `page_url` already reaches 200, the request returns `422 VALIDATION_ERROR` with `field="page_url"` (the existing count is reported in the error detail). No new error code is introduced. Duplicated highlight text on a page is **allowed** — no dedup is applied. (Live since BE-26; configurable via `HIGHLIGHT_MAX_PER_PAGE`)
 - **Auth**: Required
 - **Request Body**:
   ```json
@@ -1177,7 +1177,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - **Error codes**: `404 HIGHLIGHT_NOT_FOUND` (unknown ID, foreign owner or tombstoned), `422 VALIDATION_ERROR` (invalid `color` value outside the supported set, oversized `user_note`, or no mutable field supplied).
-- **Status**: planned — BE-26; not yet implemented (see `implementation-status.md`).
+- **Status**: **Live since BE-26** (see `implementation-status.md`).
 
 ### 7.10 GET `/api/v1/reading/history/stats` (Reading Statistics)
 - **Description**: On-the-fly aggregate of the user's reading history for a bounded date range — no dedicated stats table, no sync entity. Computed from `reading_history` rows only (Privacy-Mode rows do not exist by definition). Covered by the **general API bucket** (`API_REQUESTS_PER_MINUTE`).

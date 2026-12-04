@@ -144,9 +144,9 @@ Browsed pages and reading session logs (subject to privacy mode).
 | `page_title` | `VARCHAR(500)` | YES | NULL | Title of the web page |
 | `cached_summary` | `TEXT` | YES | NULL | Pre-generated summary if created |
 | `reading_time_seconds` | `INTEGER` | NO | `0` | Estimated dwell/reading duration |
-| `is_bookmarked` | `BOOLEAN` | NO | `FALSE` | Unused legacy flag: exposed by no endpoint or sync payload; planned drop — BE-26 (revision `0008_drop_reading_history_bookmark`; docs complete, NOT yet implemented, no migration file exists). Bookmarks are not a backend feature |
+| `is_bookmarked` | `BOOLEAN` | NO | `FALSE` | **Dropped since BE-26** (revision `0010_drop_history_bookmark`; 2026-12-04) — unused legacy flag: exposed by no endpoint or sync payload. Bookmarks are not a backend feature |
 | `visited_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Visit timestamp |
-*(Index on `[user_id, visited_at]` — plain ascending B-tree, per the actual DDL. The `is_bookmarked` flag is still present in the current schema (`app/models/reading_history.py`); its planned drop (BE-26) is noted in the column row above.)*
+*(Index on `[user_id, visited_at]` — plain ascending B-tree, per the actual DDL. The `is_bookmarked` flag was dropped from the schema and `app/models/reading_history.py` in BE-26.)*
 
 ### 2.9 `highlights` (Feature I)
 User-saved text selections and personal notes. Synchronized across devices.
