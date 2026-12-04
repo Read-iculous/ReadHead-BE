@@ -19,7 +19,7 @@ from app.schemas.user import (
     UserSettingUpdateRequest,
     UserUpdateRequest,
 )
-from app.services import insight_service, user_service
+from app.services import export_service, insight_service, user_service
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -80,6 +80,25 @@ async def reading_insights(
 ) -> dict:
     """Read rule-based per-domain comprehension insights (BE-24, ADR-018)."""
     return await insight_service.reading_insights(current, from_, to)
+
+
+@router.get("/me/export", include_in_schema=True)
+async def export_data(current: Principal = Depends(get_current_user)) -> Response:
+    """Stream the synchronous GDPR export bundle as a JSON attachment (BE-25)."""
+    from datetime import datetime, timezone
+
+    bundle = await export_service.build_bundle(current)
+    payload = export_service.serialize({"data": bundle})
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    return Response(
+        content=payload,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="readhead-export-{stamp}.json"'
+            )
+        },
+    )
 
 
 @router.get(
