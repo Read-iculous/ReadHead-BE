@@ -34,6 +34,8 @@ class ProviderWire:
     def __init__(self) -> None:
         self.output = "A supported explanation [p-1]."
         self.status = 200
+        # Configurable upstream error body (BE-31 unknown-model simulation).
+        self.error_message = "Synthetic upstream error"
         self.timeout = False
         self.calls: list[dict] = []
         self.closed = 0
@@ -110,7 +112,7 @@ class ProviderWire:
                 status,
                 json={
                     "error": {
-                        "message": "Synthetic upstream error",
+                        "message": self.error_message,
                         "type": "invalid_request_error",
                     }
                 },

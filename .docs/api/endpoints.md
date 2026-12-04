@@ -624,7 +624,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Error spec**:
   - `text` accepts at most **150,000 characters** (`SensitiveCheckRequest.text`); longer values return `422 VALIDATION_ERROR` with `field="text"`.
   - Empty or whitespace-only `text` → `422 VALIDATION_ERROR` with `field="text"` (nothing to inspect; planned enforcement — contract finalized; the current implementation returns `200` with an empty result for empty text).
-  - Oversized page content: the 100 KB (102,400 bytes) UTF-8 `page_content` cap is enforced at `/ai/stream` admission (§5.2, planned — BE-31), which is where the full-page text is submitted; an oversized `page_content` returns `422 VALIDATION_ERROR` with `field="page_content"` there. The application never returns `413` — that status stays the reverse proxy's responsibility (ISSUE-038, see the framework-level notes above).
+  - Oversized page content: the 100 KB (102,400 bytes) UTF-8 `page_content` cap is enforced at `/ai/stream` admission (§5.2, Live), which is where the full-page text is submitted; an oversized `page_content` returns `422 VALIDATION_ERROR` with `field="page_content"` there. The application never returns `413` — that status stays the reverse proxy's responsibility (ISSUE-038, see the framework-level notes above).
   - Rate bucket: shares the **AI bucket** (`AI_REQUESTS_PER_MINUTE`, 30/min default) with the other generation endpoints (§5.2, §5.3) — exceeding it returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
 - **Error codes**: `422 VALIDATION_ERROR` (empty `text`; planned), `429 RATE_LIMIT_EXCEEDED` (AI bucket, `Retry-After`).
 
@@ -663,8 +663,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     ]
   }
   ```
-- **Model validation (planned — BE-31)**: `model` is optional; when supplied, it must belong to the provider's supported model whitelist, otherwise the request returns `400 UNSUPPORTED_MODEL` before any LLM dispatch. If the upstream itself reports an unknown-model or deprecated-model error, the stream surfaces `502 UPSTREAM_AI_ERROR` carrying the provider's message.
-- **Page content cap (planned — BE-31)**: `page_content` is capped at **100 KB (102,400 bytes)** UTF-8; larger values return `422 VALIDATION_ERROR` with `field="page_content"` before any LLM dispatch.
+- **Model validation (Live since BE-31)**: `model` is optional; when supplied, it must belong to the provider's supported model whitelist — `openai`: `gpt-4o-mini`, `gpt-4o`; `gemini`: `gemini-1.5-flash`, `gemini-1.5-pro`; `claude`: `claude-3-5-sonnet-latest` (alias of `claude-3-5-sonnet`), `claude-3-5-sonnet`, `claude-3-haiku` (see `tech-stack.md` "Supported Models (Initial)") — otherwise the request returns `400 UNSUPPORTED_MODEL` with `field="model"` before any admission write or LLM dispatch (no quota is spent). If the upstream itself reports an unknown-model or deprecated-model error, the stream surfaces `502 UPSTREAM_AI_ERROR` carrying the provider's message.
+- **Page content cap (Live)**: `page_content` is capped at **100 KB (102,400 bytes)** UTF-8; larger values return `422 VALIDATION_ERROR` with `field="page_content"` before any LLM dispatch.
 - **`ephemeral_history` Privacy Mode gate (implemented)**: supplying `ephemeral_history` while Privacy Mode is **off** is rejected with `422 VALIDATION_ERROR` (field `ephemeral_history`) at admission — private context is only accepted when Privacy Mode is enabled.
 - **SSE Stream Output & Strict Execution Order**:
   - Re-read Privacy Mode under the user row lock before admission writes and before every final/partial response write. A request that started private stays ephemeral even if privacy is later disabled. If privacy becomes enabled before admission, skip conversation/user-message creation and rebuild context from private input; if enabled after admission, preserve already committed historical input but skip subsequent assistant/partial writes. Automatic history and post-generation quiz writes also serialize with the settings update through the user lock.
@@ -731,7 +731,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "bypass_protection": false
   }
   ```
-- **Dwell-time bound (planned — BE-31)**: `dwell_time_seconds` is bounded above at **3600** seconds; larger values return `422 VALIDATION_ERROR` with `field="dwell_time_seconds"` before any LLM dispatch. The currently enforced schema bound is **86,400** (24h); tightening to 3,600 is planned — BE-31.
+- **Dwell-time bound (Live since BE-31)**: `dwell_time_seconds` is bounded above at **3600** seconds; larger values return `422 VALIDATION_ERROR` with `field="dwell_time_seconds"` before any LLM dispatch.
 - **Response**: `200 OK`
   ```json
   {
@@ -849,7 +849,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
 - **Error codes**: `422 UNREPRESENTATIVE_SOURCE` when the source text is too short or otherwise insufficient to ground a representative quiz (minimum 20 whitespace-delimited source words; BE-12, `FR-CMP-04`) — the backend never hallucinates questions from an unrepresentative source (error-codes §2.6).
 - **Repeated generation (no dedup)**: generating another quiz for the same page — even twice in a row with identical `page_text` — is **explicitly allowed**. There is no dedup or cooldown on this endpoint: every successful call creates its own independent quiz record/attempt, and existing unsubmitted quizzes are neither reused nor invalidated. Whether to offer "regenerate" to the user is a client-side choice. (This is distinct from the proactive-suggest paragraph dedup cache, §5.3, which exists because proactive calls are machine-triggered.)
-- **Source text cap (planned — BE-31)**: `page_text` is capped at **102,400 bytes** UTF-8 (the same bound as `page_content` in `/ai/stream`); larger values return `422 VALIDATION_ERROR` with `field="page_text"` before any LLM dispatch.
+- **Source text cap (Live)**: `page_text` is capped at **102,400 bytes** UTF-8 (the same bound as `page_content` in `/ai/stream`); larger values return `422 VALIDATION_ERROR` with `field="page_text"` before any LLM dispatch.
 
 ### 6.2 POST `/api/v1/quiz/{quiz_id}/submit`
 - **Answer types**: Option indices must be JSON integers. Booleans, numeric strings and floating-point values return `422 VALIDATION_ERROR` before an attempt is graded. Generated question IDs and correct-option indices are also validated without numeric coercion.
@@ -1324,12 +1324,12 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Duplicate `create` push**: Pushing a `create` whose `entity_id` already exists on the server (including a tombstoned row) returns `409 SYNC_CONFLICT` — the backend does **not** silently upsert by unique key. The conflict payload carries the existing row under `server_record` (including its `id` and `version`) plus the client's `client_version`; explicit `entity_type`/`entity_id` fields are not emitted (entity attribution planned). The client must pull (§8.1) to fetch the authoritative row/state before re-submitting.
 - **`create` field bounds**: `create` payloads are validated against the same per-field bounds as the REST write paths — conversations accept `title` (required, 1–255 chars), `page_url` (≤ 8,192 chars), `page_title` (≤ 500 chars) and `reading_session_id`; highlights accept `page_url` (required), `highlighted_text` (required) plus optional `user_note`/`color`. `settings` rows are provisioned at registration, so a `create` on `settings` is always a duplicate (`409 SYNC_CONFLICT`) or, if no settings row exists, `400 INVALID_SYNC_MUTATION`. Unsupported/unknown payload fields return `400 INVALID_SYNC_MUTATION` and roll back the batch.
 
-### 8.3 Batch & Payload Limits (planned — BE-31)
+### 8.3 Batch & Payload Limits (Live since BE-31)
 - **Mutation count**: a push batch accepts at most **100 mutations**; exceeding it returns `422 VALIDATION_ERROR` before any mutation is applied.
 - **Total payload size**: the serialized batch payload is capped at **256 KB**; exceeding it returns `422 VALIDATION_ERROR`.
 - **Per-mutation field bounds**: mutable entity fields inside each mutation payload are validated against the same per-field bounds as the REST write paths (see `schema.md`); violations return `400 INVALID_SYNC_MUTATION` and roll back the entire batch (§8.2).
 - **Lock contention**: if the ADR-013 user row lock cannot be acquired within the wait budget during push or pull (another operation holds the lock for too long), the request returns `503 SERVICE_DEGRADED` with a `Retry-After` header instead of blocking indefinitely.
-- **Status**: planned — BE-31; not yet implemented (see `implementation-status.md`).
+- **Status**: Live since BE-31 (2026-12-04): the 100-mutation cap is enforced by `SyncPushRequest`, the 256 KB payload cap by a batch serializer validator (both `422 VALIDATION_ERROR` before any write), per-mutation bounds by the shared REST write-path validators (`400 INVALID_SYNC_MUTATION`, batch rolled back), and push/pull wrap the user-row lock acquisition in a 2s `lock_timeout` budget — an expired wait returns `503 SERVICE_DEGRADED` with `Retry-After: 2` instead of blocking indefinitely.
 
 ---
 

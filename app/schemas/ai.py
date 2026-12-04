@@ -78,7 +78,7 @@ class ProactiveSuggestRequest(PageSource):
     """Evaluate a reading slowdown without executing suggested actions."""
 
     paragraph_text: str = Field(min_length=1, max_length=20000)
-    dwell_time_seconds: int = Field(ge=0, le=86400)
+    dwell_time_seconds: int = Field(ge=0, le=3600)
     bypass_protection: bool = False
 
 

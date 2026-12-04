@@ -45,6 +45,19 @@ def wire(monkeypatch: pytest.MonkeyPatch) -> ProviderWire:
     """Mock external HTTP responses while using installed SDK implementations."""
     fixture = ProviderWire()
     fixture.install(monkeypatch)
+    # The synthetic wire model is not a real provider model; admit it only
+    # under the wire fixture so BE-31 whitelist checks stay production-real
+    # in every other context.
+    from app.core.ai import factory
+
+    monkeypatch.setattr(
+        factory,
+        "SUPPORTED_MODELS",
+        {
+            provider: models | {"test-model"}
+            for provider, models in factory.SUPPORTED_MODELS.items()
+        },
+    )
     return fixture
 
 

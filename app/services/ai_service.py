@@ -122,6 +122,12 @@ async def prepare(principal: Principal, data: AiStreamRequest) -> PreparedStream
             if provider_name == settings.default_provider
             else DEFAULT_MODELS[provider_name]
         )
+        # BE-31: a supplied model outside the provider whitelist is rejected
+        # before any admission write or LLM dispatch (no quota is spent);
+        # stale settings defaults still reach upstream and surface as
+        # `502 UPSTREAM_AI_ERROR` per the documented contract.
+        if data.model is not None:
+            ProviderFactory.validate_model(provider_name, data.model)
         key = await active_key(db, principal.user_id, provider_name)
     lease = redis.StreamLease(str(principal.user_id), str(cid))
     try:
