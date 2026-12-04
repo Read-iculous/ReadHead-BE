@@ -1,0 +1,120 @@
+{
+  "commit": "5c944fd",
+  "date": "2026-12-04T21:14:07+0700",
+  "scale": "local-reduction",
+  "S1": {
+    "scenario": "S1_concurrent_streams",
+    "vus": 20,
+    "wall_seconds": 9.79,
+    "p01_first_token_proxy": {
+      "n": 20,
+      "p50": 0.016,
+      "p95": 0.0202,
+      "max": 0.0372,
+      "mean": 0.017
+    },
+    "p02_total_stream_seconds": {
+      "n": 20,
+      "p50": 0.08,
+      "p95": 0.1008,
+      "max": 0.186,
+      "mean": 0.085
+    },
+    "tokens_per_stream": {
+      "n": 20,
+      "p50": 2.0,
+      "p95": 2.0,
+      "max": 2.0,
+      "mean": 2.0
+    },
+    "rss_start_mb": 165.1,
+    "rss_end_mb": 165.1,
+    "request_ids_sample": [
+      "99a954ee3c78482f9bc3ee9e88a7255c",
+      "a60ca779e1a345e2b8a09306ed0d2eea",
+      "c07dfe178333424aa7794d0f911b0bab",
+      "e1afa907b2d74a07bb4b07b3f1321dc5",
+      "38c5f015510044a5b031f1536d263869"
+    ]
+  },
+  "S2": {
+    "scenario": "S2_crud_sustained",
+    "target_rps": 40,
+    "duration_s": 30,
+    "samples": 1522,
+    "p03_latency_seconds": {
+      "n": 1522,
+      "p50": 0.0179,
+      "p95": 0.0241,
+      "max": 0.0624,
+      "mean": 0.0181
+    },
+    "status_counts": {
+      "200": 1522
+    },
+    "duplicate_patch_statuses": [
+      200,
+      409
+    ]
+  },
+  "S3": {
+    "scenario": "S3_sync_10k_tombstones",
+    "tombstones": 10000,
+    "pull_pages": 101,
+    "pull_latency_seconds": {
+      "n": 101,
+      "p50": 0.0498,
+      "p95": 0.0937,
+      "max": 0.1617,
+      "mean": 0.0551
+    },
+    "incremental_pull_seconds": 0.049,
+    "push_seconds": 0.0549
+  },
+  "S4": {
+    "scenario": "S4_export",
+    "seeded_rows": 2000,
+    "approximate_mb": 8.2,
+    "duration_seconds": 0.459,
+    "rss_after_mb": 188.7,
+    "immediate_retry_status": 200
+  },
+  "S5": {
+    "scenario": "S5_quiz_generate_burst",
+    "users": 15,
+    "wall_seconds": 0.66,
+    "p08_generate_seconds": {
+      "n": 15,
+      "p50": 0.469,
+      "p95": 0.5347,
+      "max": 0.5383,
+      "mean": 0.4743
+    },
+    "status_counts": {
+      "200": 15
+    }
+  },
+  "S6_delayed": {
+    "scenario": "S6_redis_degraded",
+    "mode": "delayed",
+    "stream_seconds": 0.188,
+    "stream_status": 200,
+    "settings_status_during_delayed": 200
+  },
+  "S6_outage": {
+    "scenario": "S6_redis_degraded",
+    "mode": "outage",
+    "stream_seconds": 0.067,
+    "stream_status": 200,
+    "settings_status_during_outage": 200
+  },
+  "S7": {
+    "scenario": "S7_soak",
+    "duration_s": 120,
+    "rounds": 106,
+    "http_errors": 0,
+    "rss_start_mb": 184.1,
+    "rss_end_mb": 184.0,
+    "rss_slope_mb_per_min": -0.018
+  }
+}
