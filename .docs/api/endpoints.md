@@ -492,7 +492,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 - **Error codes**: `429 RATE_LIMIT_EXCEEDED` (5/min export cap or general bucket), `503 SERVICE_DEGRADED` not applicable (pure DB read).
-- **Status**: planned — BE-25; not yet implemented (see `implementation-status.md`).
+- **Status**: **Live since BE-25** (see `implementation-status.md`).
 
 ### 3.8 GET `/api/v1/users/me/reading-insights` (Comprehension Insights — Tầng 2)
 - **Description**: Rule-based comprehension insight aggregates per `(user, domain)` (Tầng 2), computed **on-the-fly** from `quiz_records` and `messages`⋈`conversations` — no new table, no ML, no sync entity. Dwell/reading time is only a secondary signal. Thresholds and rules are **configuration constants/env values, never hard-coded logic**, so tuning does not require code changes. See ADR-018.

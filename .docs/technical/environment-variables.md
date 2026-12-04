@@ -55,9 +55,10 @@ All environment variables are loaded and validated at startup using Pydantic Set
 | `INSIGHT_TOP_DOMAINS` | No | `5` | Maximum `top_domains` entries returned by `GET /reading/history/stats` (endpoints §7.10) |
 | `INSIGHT_RECENT_LIMIT` | No | `10` | Maximum `recent` visits returned by `GET /reading/history/stats` (endpoints §7.10) |
 | `INSIGHT_PROACTIVE_RANGE_DAYS` | No | `90` | Trailing window over which the proactive path aggregates a domain's signal (endpoints §5.3; ADR-018) |
-| `EXPORT_SIZE_WARNING_BYTES` | No | `52428800` | Serialized-bundle size threshold (50 MB) above which the `GET /users/me/export` bundle header includes a `size_warning` advising file download instead of inline rendering (endpoints §3.6; planned — BE-25) |
+| `EXPORT_SIZE_WARNING_BYTES` | No | `52428800` | Serialized-bundle size threshold (50 MB) above which the `GET /users/me/export` bundle includes a `size_warning` advising file download instead of inline rendering (endpoints §3.7) |
+| `EXPORT_REQUESTS_PER_MINUTE` | No | `5` | Dedicated per-user export cap applied inside `GET /users/me/export` on top of the general API bucket; exceeding it returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After` (endpoints §3.7) |
 
-> **Note**: the insight variables are **defined in `app/core/config.py` since BE-24** (2026-12-04). `EXPORT_SIZE_WARNING_BYTES` remains planned — BE-25 and is silently ignored if supplied today (`extra="ignore"`).
+> **Note**: the insight and export variables are **defined in `app/core/config.py` since BE-24/BE-25** (2026-12-04).
 
 ### Keyring Startup Validation and Rotation
 - A non-empty `ENCRYPTION_MASTER_KEYS` takes precedence; otherwise map `ENCRYPTION_MASTER_KEY` to `CURRENT_KEY_VERSION` as the single-key development fallback.

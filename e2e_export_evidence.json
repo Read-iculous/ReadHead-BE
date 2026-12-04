@@ -1,0 +1,21 @@
+{
+  "status": 200,
+  "disposition": "attachment; filename=\"readhead-export-20261204074001.json\"",
+  "sections": [
+    "ai_feedback",
+    "conversations",
+    "exported_at",
+    "highlights",
+    "profile",
+    "quiz_records",
+    "reading_history",
+    "settings"
+  ],
+  "counts": {
+    "reading_history": 3,
+    "highlights": 1,
+    "conversations": 0,
+    "quiz_records": 0,
+    "ai_feedback": 0
+  }
+}
