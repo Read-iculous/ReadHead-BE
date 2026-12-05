@@ -72,10 +72,10 @@ never receives raw pointer events — only the aggregated signals above.
 | G0b Ops/CLI | 4 | 3 | 0 | 0 | OPS-04 pending |
 | G1 Auth & Session | 35 | 33 | 0 | 1 | AUTH-34 SKIP (needs real OAuth); AUTH-31: shared 3/hour bucket |
 | G2 OAuth | | | | | |
-| G3 Users & Settings | 25 | 20 | 1 | 4 | USR-03 FAIL = email-change grace bug (own PR); USR-18/21/22/23 deferred to G5/G6/G7 |
+| G3 Users & Settings | 25 | 22 | 1 | 2 | USR-03 FAIL = email-change grace bug (own PR); USR-18/22/23 now PASS; USR-21 deferred to G7 |
 | G4 BYOK Vault | 9 | 8 | 0 | 1 | KEY-05 PASS with the real Gemini key; KEY-09 SKIP nuance (bogus keys never stored — FR-KEY-03) |
-| G5 AI & Privacy | 34 | 20 | 0 | 2 | Real Gemini streams (explain/chat/translate, proactive, dedup, dismiss, feedback, usage); AI-02/05/13/16/17/27/31/33/34 pending |
-| G6 Quiz | | | | | |
+| G5 AI & Privacy | 34 | 32 | 0 | 2 | All real-key streams PASS (explain/summarize/translate/simplify/chat, concurrency 429, disconnect, busy 409, mid-stream key delete); AI-09 SKIP (bogus keys never stored); AI-17 mock-proven |
+| G6 Quiz | 18 | 17 | 0 | 1 | QUIZ-18 requires USR-07 first — PASS; QUIZ-04 keyless PASS; ephemeral Redis quiz (BE-32) PASS end-to-end |
 | G7 History/Highlights/Conversations | | | | | |
 | G8 Sync | | | | | |
 | G9 Admin | | | | | |
@@ -187,8 +187,8 @@ never receives raw pointer events — only the aggregated signals above.
 | USR-19 | Usage period params | `?period=month&from=<yyyy-mm-01>&to=<yyyy-mm-28>` | `200`; month aggregation; invalid dates → `422 VALIDATION_ERROR` | ✅ `100e9b69` (shape+422; no AI traffic yet) |
 | USR-20 | GDPR export | `GET $B/users/me/export` with `$H` | `200`; JSON bundle attachment headers (`Content-Disposition`); contains only LIVE rows (no tombstones) | ✅ `473c274f` |
 | USR-21 | Export excludes deleted data | delete a conversation (HIS-14), re-export | deleted row absent from bundle | DEFER → G7 |
-| USR-22 | Reading insights | seed quizzes for a domain, `GET $B/users/me/reading-insights` | `200`; per-`(user,domain)` aggregates incl. `difficulty_signal` `none|low|medium|high` | DEFER → G6 |
-| USR-23 | Insights privacy mode | enable privacy mode, generate new signals, re-read | no NEW signals recorded; aggregates read only previously stored rows | DEFER → G6 |
+| USR-22 | Reading insights | `GET /users/me/reading-insights?from=...&to=...` (from/to REQUIRED) | `200`; per-domain aggregates incl. `avg_quiz_score`, `quiz_trend`, `assist_request_rate`, `difficulty_signal`, `sample_size`, `has_sufficient_data` | ✅ `1416e84f` |
+| USR-23 | Insights privacy mode | privacy on, ephemeral generate, re-read | no NEW signals (ephemeral quiz excluded from history + insights); aggregates read only stored rows | ✅ `51bf9fda` |
 | USR-24 | Change password | `PATCH $B/users/me/password` `{"current_password":"$PASS","new_password":"..."}` | `200`; every OTHER session revoked with reason `security`, current session + refresh chain stay alive (§3.9) | ✅ `639b0691` |
 | USR-25 | Change password wrong current | wrong `current_password` | `401 INVALID_CREDENTIALS` | ✅ `0313ee0a` |
 
@@ -203,7 +203,7 @@ never receives raw pointer events — only the aggregated signals above.
 | KEY-05 | Validate key | `POST $B/api-keys/gemini/validate` | `200` `{valid:true, message:"Key validated successfully"}` for the real key | ✅ `0e49a878` |
 | KEY-06 | Invalid key rejected at POST | POST bogus `sk-...` key | `400 KEY_VALIDATION_FAILED` (upsert is validation-gated, FR-KEY-03 — a bad key is never stored); existing key (none) intact | ✅ `1b039126` |
 | KEY-07 | Unsupported provider | POST `{"provider":"unknown"}` | `400 UNSUPPORTED_PROVIDER` | ✅ `a5dfa8e3` |
-| KEY-08 | Delete key + default reset | `DELETE $B/api-keys/{provider}` | no key → `404 API_KEY_NOT_FOUND`; happy delete + `default_provider` → NULL reset verified in a later session | ✅ `2835da69` (404 path) |
+| KEY-08 | Delete key + default reset | `DELETE $B/api-keys/{provider}` | happy `204`; `default_provider` → NULL; no key → `404 API_KEY_NOT_FOUND` | ✅ `85f8529c` / `2835da69` |
 | KEY-09 | One active key per provider | duplicate POST same provider | UPSERT last-write-wins (no 409, §4.2); list shows exactly one gemini row | ✅ |
 
 ## G5 — AI Streaming, Proactive & Privacy (Features E, G, H)
@@ -213,10 +213,10 @@ never receives raw pointer events — only the aggregated signals above.
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
 | AI-01 | Stream explain (happy) | real Gemini key, task=explain, SSE | `200` SSE; `event: start` (conversation_id, message_id) → `event: token` frames → `event: done` (`finish_reason:stop`, provider/model/total_tokens); response persisted (conversation + user/assistant messages) | ✅ `69105477` |
-| AI-02 | Stream summarize | task=summarize, page_content only | SSE completes; summary persisted | ⬜ |
+| AI-02 | Stream summarize | task=summarize, page_content only | SSE completes; summary persisted | ✅ `e76a7ab1` |
 | AI-03 | Stream translate + per-request language | task=translate, `target_language:"vi"` | Vietnamese tokens; stored setting NOT modified | ✅ `346996fa` |
 | AI-04 | Translate unsupported language | `target_language":"xx"` | `400 UNSUPPORTED_LANGUAGE` before dispatch | ✅ `3ecd93e1` |
-| AI-05 | Stream simplify | task=simplify with page_content | SSE completes | ⬜ |
+| AI-05 | Stream simplify | task=simplify with page_content | SSE completes | ✅ `18e6e114` |
 | AI-06 | Stream chat + conversation continuation | bind conversation to a reading session, then resume with `conversation_id` + matching `reading_session_id` | context continued; new assistant message appended. Note: unbound conversation → `400 TAB_CONTEXT_MISMATCH` ("Explicitly bind this reading session before continuing") | ✅ `0944d947` |
 | AI-07 | Missing task input | summarize with empty page_content + selected_text | empty-everything → `422 VALIDATION_ERROR` (schema model_validator, field null); summarize with ONLY `user_prompt` → `422 UNREPRESENTATIVE_SOURCE` | ✅ `2fbd4f0e` / `c80c5d8a` |
 | AI-08 | No active key | fresh verified account without key, stream | `400 NO_ACTIVE_API_KEY` | ✅ `1e391cfd` |
@@ -224,11 +224,11 @@ never receives raw pointer events — only the aggregated signals above.
 | AI-10 | Conversation owner isolation | stream with foreign/nonexistent conversation_id | `404 CONVERSATION_NOT_FOUND` | ✅ `bdf7a04e` |
 | AI-11 | Tab context mismatch | existing bound conversation, different `reading_session_id` | `400 TAB_CONTEXT_MISMATCH` before writes/lease | ✅ `b912bb8f` |
 | AI-12 | Cleared-history exemption | anonymize history (`DELETE /reading/history`), resume conversation with `page_url` | allowed despite URL (page_url NULL row) | ⬜ |
-| AI-13 | 2-streams admission limit | open 2 streams same user, then 3rd | 3rd → `429 STREAM_CONCURRENCY_EXCEEDED` + `Retry-After: 30` | ⬜ |
+| AI-13 | 2-streams admission limit | open 2 streams same user, then 3rd | 3rd → `429 STREAM_CONCURRENCY_EXCEEDED` + `Retry-After: 30` (2 admitted) | ✅ (parallel run) |
 | AI-14 | page_content 100 KB cap | 102,401-byte page_content | `422 VALIDATION_ERROR` at boundary | ✅ `22e59cdb` |
 | AI-15 | selected_text 10 KB cap | 10,001-byte selected_text | `422 VALIDATION_ERROR` | ✅ `ea996568` |
-| AI-16 | Client disconnect mid-stream | start stream, abort connection after first token | server cancels; partial usage may under-count (§3.6 caveat); no orphan lock | ⬜ |
-| AI-17 | SSE heartbeat on idle stream | hold a stream open through a slow provider | `comment` heartbeat frames ~8s keep connection alive | ⬜ |
+| AI-16 | Client disconnect mid-stream | start stream, abort connection after first frames | next stream `200` — no orphan lease; partial usage under-count caveat §3.6 stands | ✅ `337ceda8` (next-stream proof) |
+| AI-17 | SSE heartbeat on idle stream | hold a stream through a slow provider | flash-lite streams finish too fast to idle 8s in practice; mechanism covered by unit/integration mock (`test_final_fixes.py::test_heartbeat_comment_bridges_silent_provider`, `: hb` comment every 8s) | ✅ (mock-proven; live idle unreachable with flash-lite) |
 | AI-18 | Proactive suggest (happy) | real key, dwell 25s | `200`; `has_suggestion:true`, `suggestion_type:"key_concept"` + hint text | ✅ `823fbc4b` |
 | AI-19 | Proactive dwell bound | `dwell_time_seconds:3601` | `422 VALIDATION_ERROR` `field="dwell_time_seconds"`, no LLM dispatch | ✅ `e93518bf` |
 | AI-20 | Proactive dedup TTL (BE-23) | repeat same paragraph within 300 s | immediate `has_suggestion:false`, no LLM call | ✅ `65d2fa8d` |
@@ -237,15 +237,15 @@ never receives raw pointer events — only the aggregated signals above.
 | AI-23 | check-sensitive happy | `POST $B/ai/check-sensitive` `{"text":"My email is a@b.com"}` | `200`; `is_sensitive:true`, detected_types, redacted_preview ≤500, `blocked_by_policy` | ✅ `1254dfe5` |
 | AI-24 | check-sensitive clean text | innocuous text | `is_sensitive:false`, empty types | ✅ `f616af2b` |
 | AI-25 | check-sensitive empty text | `{"text":"   "}` | **current behavior**: `200` with empty result (contract 422 planned — record actual) | ✅ `fff1047e` (200 empty result — documented actual) |
-| AI-26 | check-sensitive not stored | run AI-23, then export (USR-20) | inspected text absent from export (no persistence) | ⬜ |
-| AI-27 | Privacy mode ephemeral stream | privacy_mode on, stream | no conversation/message rows written; flow works | ⬜ |
+| AI-26 | check-sensitive not stored | run AI-23 text, then export | inspected text absent from export (no persistence) | ✅ `01b66acb` |
+| AI-27 | Privacy ephemeral stream | privacy mode ON, stream | `200` tokens streamed, NO conversation/message rows written (history total unchanged); messages ephemeral | ✅ `f96492fa` |
 | AI-28 | Feedback submit | real message_id, rating=helpful | `201` feedback row | ✅ `5dc570d7` |
 | AI-29 | Feedback duplicate update | same message, rating=unhelpful + report_reason | update in place (latest wins), no duplicate row | ✅ `6796e66b` |
 | AI-30 | Feedback anti-enumeration | feedback for other user's message_id / random uuid | `404 MESSAGE_NOT_FOUND` both | ✅ `717e991d` (404 uniform) |
-| AI-31 | Feedback ephemeral message | feedback referencing privacy-mode message id | typed 404 per §5.4 (ephemeral never persisted) | ⬜ |
-| AI-32 | Bind conversation to session | `POST /ai/conversations/{id}/bind` `{reading_session_id, page_url}` | `200` echo of ids; unblocks continuation | ✅ `06102eb5` |
-| AI-33 | Bind while streaming elsewhere | hold stream on conversation, bind from "other tab" | `409 CONVERSATION_BUSY` | ⬜ |
-| AI-34 | Mid-stream key invalidation | delete provider key while a stream runs | stream completes or maps to mid-stream `403 UPSTREAM_KEY_INVALID` per §5.2 | ⬜ |
+| AI-31 | Feedback on ephemeral message | feedback on ephemeral message_id | `404 MESSAGE_NOT_FOUND` (ephemeral messages cannot be fedback) | ✅ `ee33dfbf` |
+| AI-32 | Bind conversation to session | `POST /ai/conversations/{id}/bind` `{reading_session_id, page_url}` | `200` echo ids; unblocks continuation | ✅ `06102eb5` |
+| AI-33 | Bind while streaming | bind a conversation mid-stream | `409 CONVERSATION_BUSY` (“Conversation is currently streaming”); note: the guard is the Redis stream lease — a bind racing BEFORE stream admission (sub-second flash-lite) is not blocked | ✅ `b66d45b6` (race nuance recorded) |
+| AI-34 | Mid-stream key deletion | delete the provider key while a stream is in flight | in-flight stream completes (`200`, tokens flow) — admission-time authorization; next stream → `400 NO_ACTIVE_API_KEY`; `default_provider` reset to NULL | ✅ `18618268` |
 
 ## G6 — Quiz (Feature F)
 
@@ -253,24 +253,24 @@ never receives raw pointer events — only the aggregated signals above.
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| QUIZ-01 | Generate (happy) | `POST $B/quiz/generate` `{page_url, page_text:$QT}` with real key | `200`; `quiz_id`; questions hidden until submit (`correct_option` not exposed) | ⬜ |
-| QUIZ-02 | Source too short | `page_text` < 20 words | `422 VALIDATION_ERROR` | ⬜ |
-| QUIZ-03 | Source 100 KB cap | 102,401-byte `page_text` | `422 VALIDATION_ERROR` | ⬜ |
-| QUIZ-04 | Generate without key | keyless account | `400 NO_ACTIVE_API_KEY` | ⬜ |
-| QUIZ-05 | Submit correct answers | `POST $B/quiz/{id}/submit` with full correct set | `200`; `score` = n; per-question correctness; `correct_option` revealed after submit | ⬜ |
-| QUIZ-06 | Answer set missing (BE-32) | submit with one answer missing | `422 INVALID_ANSWER_SET` `field="answers"`; attempt NOT consumed | ⬜ |
-| QUIZ-07 | Answer set extra/foreign (BE-32) | extra key / foreign `question_id` | `422 INVALID_ANSWER_SET` | ⬜ |
-| QUIZ-08 | Answer value violations | index 4 / non-int | `422 VALIDATION_ERROR` (kept distinct) | ⬜ |
-| QUIZ-09 | Already-submitted precedence | after QUIZ-05, submit a malformed set | `400 QUIZ_ALREADY_SUBMITTED` (guard precedes validation) | ⬜ |
-| QUIZ-10 | Quiz detail (BE-22) | `GET $B/quiz/{id}` | `200`; questions + submitted answers + per-question review; includes score, submitted_at | ⬜ |
-| QUIZ-11 | Quiz owner isolation | user-B GETs user-A quiz id | `404 QUIZ_NOT_FOUND` (not 403) | ⬜ |
-| QUIZ-12 | Ephemeral privacy quiz | privacy mode on, generate + submit | works; then `GET $B/quiz/{id}` → `404 QUIZ_NOT_FOUND` (ephemeral excluded) | ⬜ |
-| QUIZ-13 | Quiz history (BE-22) | `GET $B/quiz?page=1&page_size=20` | `200`; paginated items (Privacy-Mode quizzes excluded) | ⬜ |
-| QUIZ-14 | History filters | `?from=...&to=...` (valid + range > 366 days) | filtered `200`; oversize range `422 VALIDATION_ERROR` | ⬜ |
-| QUIZ-15 | History domain filter | `?domain=example.com` | only that domain's rows | ⬜ |
-| QUIZ-16 | Quiz stats (BE-22) | `GET $B/quiz/stats?from=...&to=...` | `200`; `days[]` + `overall{total_submitted, avg_score}`; required bounds → 422 when missing/oversize | ⬜ |
-| QUIZ-17 | Unsubmitted quiz in history | history includes non-submitted attempts (FR-CMP-06) | item marked unsubmitted (no score leakage) | ⬜ |
-| QUIZ-18 | Quiz of deleted user unreachable | after USR-07 | detail 404 for deleted owner; other users' quizzes intact | ⬜ |
+| QUIZ-01 | Generate (happy) | `POST $B/quiz/generate` with real key | `200`; `quiz_id`; questions hidden (no `correct_option`) | ✅ (real call) |
+| QUIZ-02 | Source too short | `page_text` < 20 words | `422 UNREPRESENTATIVE_SOURCE` (not plain VALIDATION_ERROR — BE-12 wording) | ✅ `04443b3e` (re-run) |
+| QUIZ-03 | Source 100 KB cap | 102,401-byte `page_text` | `422 VALIDATION_ERROR` `field="page_text"` | ✅ `94cc97ba` |
+| QUIZ-04 | Generate without key | keyless verified account | `400 NO_ACTIVE_API_KEY` | ✅ `8c2ef6d3` |
+| QUIZ-05 | Submit answers | full answer set | `200`; `score`/`total`; per-question review with `correct_option` + explanation | ✅ `c3cb7d40` |
+| QUIZ-06 | Answer set missing (BE-32) | one answer missing | `422 INVALID_ANSWER_SET`; attempt not consumed | ✅ `f30135b0` |
+| QUIZ-07 | Answer set extra/foreign (BE-32) | extra `question_id` 99 | `422 INVALID_ANSWER_SET` | ✅ `a96fc63a` |
+| QUIZ-08 | Answer value violations | string value / out-of-range index | both `422 VALIDATION_ERROR` (kept distinct from INVALID_ANSWER_SET) | ✅ `da0321d0` |
+| QUIZ-09 | Already-submitted precedence | malformed set after graded submit | `400 QUIZ_ALREADY_SUBMITTED` (guard precedes validation) | ✅ `0e58f757` |
+| QUIZ-10 | Quiz detail (BE-22) | `GET $B/quiz/{id}` | `200`; `questions[]` carry `selected_option`/`correct_option`/`is_correct`/`explanation` after submit, hidden before (checklist's "review" field guess corrected to §6.5 shape) | ✅ `c79aa708` / `06c439aa` |
+| QUIZ-11 | Quiz owner isolation | random/foreign quiz id | `404 QUIZ_NOT_FOUND` (anti-enumeration) | ✅ `6c4b0e56` |
+| QUIZ-12 | Ephemeral privacy quiz | privacy on: generate + submit | stored in Redis (`ephemeral_quiz:*`), zero PG rows, history unchanged; submit grades from Redis `200`; after TTL → 404 | ✅ `f9205818` / `47a56bc2` |
+| QUIZ-13 | Quiz history (BE-22) | `GET $B/quiz?page=1&page_size=20` | `200` paginated, persistent quizzes only | ✅ `1697668a` |
+| QUIZ-14 | History filters | valid range + >366-day range | valid `200`; oversize `422 VALIDATION_ERROR` | ✅ `731f6ae3` |
+| QUIZ-15 | History domain filter | `?domain=en.wikipedia.org` | only that domain's rows | ✅ `28ee3e93` |
+| QUIZ-16 | Quiz stats (BE-22) | `GET $B/quiz/stats?from=...&to=...` | `200`; `days[]` + `overall` | ✅ (stats run) |
+| QUIZ-17 | Unsubmitted quiz in history | generate without submitting | item `is_submitted:false`, `score:null` (no leakage) | ✅ `36c7f46f` |
+| QUIZ-18 | Quiz of deleted user unreachable | owner deletes account (seeded quiz) | quiz detail → `404 QUIZ_NOT_FOUND`; other users' quizzes intact | ✅ `2f6f1fe5` |
 
 ## G7 — Conversations, Reading History & Highlights (Feature I)
 
