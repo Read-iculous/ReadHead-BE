@@ -30,7 +30,7 @@ The API is packaged using the repository root `Dockerfile`; environment configur
 
 - All secrets live in environment variables provided by the deployment platform's secret store (or an equivalent runtime `--env-file` with restrictive permissions). **No secret is ever committed** to the repository; the committed `.env.example` contains placeholders only.
 - `ENCRYPTION_MASTER_KEYS` is the highest-value secret: it decrypts every stored BYOK key. Distribute it only to API workers and maintenance processes, rotate exclusively via the Zero-Downtime Rotation Runbook in `commands.md`, and pair every backup with the key versions it needs (Backup & Restore Runbook, `commands.md`).
-- Database/Redis credentials, the JWT secret and `RESEND_API_KEY` follow the same rule: injected at runtime, never logged (`FR-OPS-03`), never echoed in error responses or issue reports. (`RESEND_API_KEY` is planned — BE-19; see §1 for the not-yet-implemented email variables.)
+- Database/Redis credentials, the JWT secret and `RESEND_API_KEY` follow the same rule: injected at runtime, never logged (`FR-OPS-03`), never echoed in error responses or issue reports. (`RESEND_API_KEY` — Live since BE-19; the email-variable registry is in `.docs/technical/environment-variables.md`.)
 - If a secret is suspected to be leaked, rotate it (keys via the rotation runbook; DB/Redis credentials via the provider) and revoke user sessions where the exposure implies account access.
 
 ## 3. Rollback Deployment

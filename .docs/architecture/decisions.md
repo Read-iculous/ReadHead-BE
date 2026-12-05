@@ -190,7 +190,7 @@
 ---
 
 ## ADR-015: Mandatory Email Verification via Resend, Hashed Tokens & Reset-Driven Revocation
-- **Status**: Accepted (docs complete; NOT implemented — BE-19)
+- **Status**: Accepted — **implemented (BE-19)**
 - **Context**: Password accounts could previously log in immediately after registration, leaving unverified/throwaway email addresses in the user base. Password recovery did not exist, and admins had no way to help users regain access. Transactional email requires a deliverable sending domain and abuse-resistant token handling.
 - **Decision**:
   1. **Provider**: Send all transactional email (verification, reset, provider-link notifications) through **Resend** via its HTTPS REST API using direct `httpx` calls — matching the project's existing direct-httpx pattern for simple JSON integrations; no dedicated SDK. Configure SPF/DKIM/DMARC for the sending domain.
@@ -264,7 +264,7 @@
 ---
 
 ## ADR-020: Admin Audit Trail - Append-Only `admin_audit_logs` (implemented BE-27; retention job BE-30)
-- **Status**: Accepted (docs complete; NOT implemented)
+- **Status**: Accepted — **implemented (BE-27; retention job shipped with BE-30)**
 - **Context**: Moderation actions (suspend/ban/reactivate §9.3, admin-triggered password reset §9.5) and CLI role promotion (ADR-019) currently leave at best a log line. Without a durable, queryable record there is no way to answer "who banned whom, when" after an incident, and the last-admin lockout rule (§9.3) cannot be reviewed. A full admin UI for audit browsing is disproportionate to the MVP.
 - **Decision**:
   1. **One append-only table**: `admin_audit_logs` (schema §2.16, migration `0009`): `actor_user_id` (FK users, cascade), nullable `target_user_id` (FK users, set-null — NULL for CLI-wide actions), `action` enum (`user_status_changed`, `password_reset_link_sent`, `role_promoted_cli`, ...), `details` JSONB (e.g. `old_status`/`new_status`), nullable `request_id`, `created_at`. Indexes `(actor_user_id, created_at DESC)` and `(target_user_id)`. No update/delete path exists in the MVP.
@@ -293,8 +293,8 @@
 
 ---
 
-## ADR-022: Change-Password Semantics (planned — BE-29, docs complete; NOT implemented)
-- **Status**: Accepted (docs complete; NOT implemented — BE-29)
+## ADR-022: Change-Password Semantics (Live since BE-29)
+- **Status**: Accepted — **implemented (BE-29)**
 - **Context**: BE-29 introduces `PATCH /users/me/password` for password accounts. Three questions needed fixed semantics: how to verify the old password, what happens to other sessions on success, and what OAuth-only accounts receive.
 - **Decision**:
   1. The current password is verified **constant-time** (same discipline as login: bcrypt under the shared comparison policy; no timing or existence oracles).
