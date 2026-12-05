@@ -29,6 +29,9 @@ class User(Identity, Created, Updated, Base):
         CheckConstraint("is_active = (status = 'active')"),
     )
     email: Mapped[str] = mapped_column(String(255), unique=True)
+    # Pending address of an in-flight email change (§3.5): the OLD email stays
+    # the login identity until the NEW address is verified, then they swap.
+    pending_email: Mapped[str | None] = mapped_column(String(255))
     hashed_password: Mapped[str | None] = mapped_column(String(255))
     full_name: Mapped[str | None] = mapped_column(String(150))
     avatar_url: Mapped[str | None] = mapped_column(Text)

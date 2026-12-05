@@ -54,6 +54,7 @@ async def update_profile(principal: Principal, data: UserUpdateRequest) -> dict:
     """Apply a profile write; an email change re-verifies the NEW address (§3.5)."""
     token = None
     changed_email = False
+    pending = None
     async with transaction() as db:
         user = await db.scalar(
             select(User).where(User.id == principal.user_id).with_for_update()
@@ -86,22 +87,32 @@ async def update_profile(principal: Principal, data: UserUpdateRequest) -> dict:
                     "Email is already registered",
                     "email",
                 )
-            # The new address becomes the pending login identity immediately;
-            # login stays gated until its verification completes (§2.9).
-            user.email = data.email
+            # Grace semantics (§3.5/§2.9): the OLD email remains the login
+            # identity; the NEW address is only pending until its verification
+            # link is consumed. Re-requesting the same pending address simply
+            # issues a fresh link.
+            user.pending_email = data.email
             user.is_verified = False
             user.updated_at = utcnow()
-            token = await _create_verification_token(db, user.id)
+            token = await _create_verification_token(
+                db, user.id, pending_email=data.email
+            )
             changed_email = True
+            pending = data.email
         if data.full_name is not None:
             user.full_name = data.full_name
             user.updated_at = utcnow()
         body = public(user, USER_FIELDS)
+        if user.pending_email:
+            # The profile reports the pending new one while a change is in
+            # flight (endpoints §3.5 response note).
+            body["email"] = user.pending_email
+            body["is_verified"] = False
         if changed_email:
             body["verification_email_sent"] = email_configured()
-    if token:
-        # Fire-and-forget to the NEW address; mail errors never fail the PATCH.
-        dispatch_email("verification", data.email or "", token)
+    if token and pending:
+        # Fire-and-forget to the PENDING address; mail errors never fail the PATCH.
+        dispatch_email("verification", pending, token)
     return {"data": body}
 
 

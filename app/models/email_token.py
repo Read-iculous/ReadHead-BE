@@ -23,6 +23,11 @@ class EmailVerificationToken(Identity, Created, Base):
     )
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     token_hash: Mapped[str] = mapped_column(String(255), unique=True)
+    # Address this link was issued for: NULL = registration verification of the
+    # account email; set = the pending_email of an in-flight email change
+    # (§2.11: a superseded change's link becomes inert because this no longer
+    # matches the user's current pending_email).
+    pending_email: Mapped[str | None] = mapped_column(String(255))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
