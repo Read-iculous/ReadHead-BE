@@ -1221,7 +1221,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Description**: Pull latest user-owned state changes and tombstones for conversations, highlights and settings. Messages are loaded separately. One opaque `cursor` and one `next_cursor` cover all three entity types; there are no per-entity cursor fields.
 - **Pagination**: `limit` (1–100, default 100) applies to the combined rows ordered by `(updated_at ASC, entity_type ASC, id ASC)`; type values are `conversation`, `highlight`, `settings`. Group returned rows into the response fields after pagination. `updated_settings` is an object or `null`; absent entity groups are empty arrays/null. Fetch one extra row for `has_more`.
 - **Cursor tenant binding**: cursors are issued per authenticated user and carry a tenant binding. A cursor created by **another user** (or reused after an account switch) is invalid for this caller: the server returns `400 INVALID_SYNC_CURSOR`. The tenant check runs before any content lookup, so a crafted or stolen cursor can never leak another user's rows or metadata — the failure is indistinguishable from a malformed cursor.
-- **Cursor contract**: Base64url JSON, `v: 1`. A `position` cursor contains `kind`, `t`, `entity_type`, UUID `id`, and `anchor`; resume strictly after the tuple. A `checkpoint` contains `kind`, `t`, `anchor` and resumes at `updated_at > t`. Clients treat the whole string as opaque. Malformed/unsupported fields return `400 INVALID_SYNC_CURSOR`; `null` starts a full pull. Position example before encoding:
+- **Cursor contract**: Base64url JSON, `v: 1`, carrying an opaque tenant binding `u` (the issuing user's id) that the server verifies before any content lookup. A `position` cursor contains `kind`, `t`, `entity_type`, UUID `id`, `anchor` and `u`; resume strictly after the tuple. A `checkpoint` contains `kind`, `t`, `anchor` and `u` and resumes at `updated_at > t`. Clients treat the whole string as opaque. Malformed/unsupported fields (including a missing or foreign `u`) return `400 INVALID_SYNC_CURSOR`; `null` starts a full pull. Position example before encoding:
   ```json
   {
     "v": 1,
@@ -1229,7 +1229,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "t": "2026-11-21T00:02:00.000000Z",
     "entity_type": "conversation",
     "id": "c8a417df-1b4e-4b6e-a2b1-8b9f12345678",
-    "anchor": "2026-11-21T00:00:00.000000Z"
+    "anchor": "2026-11-21T00:00:00.000000Z",
+    "u": "9f0c2a5e-3d1b-4a7c-8e2f-5b6d7c8a9b0c"
   }
   ```
 - **Concurrent updates**: Writers and each short pull transaction lock the authenticated `users` row and use its monotonic `sync_clock` as specified in ADR-013. Never hold this lock across HTTP pages or an LLM stream. With more rows, return a position cursor at the last emitted tuple. On the final/empty page, advance `sync_clock` and return a completed checkpoint at that boundary. Subsequent writes receive later timestamps; a row edited again may be re-delivered with a higher version and is upserted by ID/version.

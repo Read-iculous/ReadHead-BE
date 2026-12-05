@@ -122,7 +122,7 @@ def decode_cursor(value: str | None) -> dict | None:
             or row.get("kind") not in {"position", "checkpoint"}
         ):
             raise ValueError()
-        keys = {"v", "kind", "t", "anchor"} | (
+        keys = {"v", "kind", "t", "anchor", "u"} | (
             {"entity_type", "id"} if row["kind"] == "position" else set()
         )
         if set(row) != keys:
@@ -133,6 +133,9 @@ def decode_cursor(value: str | None) -> dict | None:
             row[name] = datetime.fromisoformat(row[name].replace("Z", "+00:00"))
             if row[name].tzinfo is None or row[name] > utcnow() + timedelta(seconds=60):
                 raise ValueError()
+        if not isinstance(row["u"], str):
+            raise ValueError()
+        row["u"] = UUID(row["u"])  # tenant binding (§8.1)
         if row["kind"] == "position":
             if (
                 not isinstance(row["entity_type"], str)
@@ -160,6 +163,13 @@ def decode_cursor(value: str | None) -> dict | None:
 async def pull(principal: Principal, data: SyncPullRequest) -> dict:
     """Merge three entity groups before slicing and advance empty checkpoints."""
     cursor = decode_cursor(data.cursor)
+    if cursor and cursor["u"] != principal.user_id:
+        # Tenant binding (§8.1): a cursor issued to another user (or reused
+        # after an account switch) is invalid here — checked before any
+        # content lookup and indistinguishable from a malformed cursor.
+        raise AppException(
+            400, "INVALID_SYNC_CURSOR", "Invalid sync cursor", "cursor"
+        )
     anchor = cursor["anchor"] if cursor else utcnow()
     async with bounded_transaction() as db:
         checkpoint = await sync_stamp(db, principal.user_id)
@@ -225,6 +235,7 @@ async def pull(principal: Principal, data: SyncPullRequest) -> dict:
                 entity_type=last["entity_type"],
                 id=str(last["id"]),
                 anchor=anchor.isoformat(),
+                u=str(principal.user_id),
             )
         else:
             next_value = dict(
@@ -232,6 +243,7 @@ async def pull(principal: Principal, data: SyncPullRequest) -> dict:
                 kind="checkpoint",
                 t=checkpoint.isoformat(),
                 anchor=checkpoint.isoformat(),
+                u=str(principal.user_id),
             )
         result["next_cursor"] = encode_cursor(next_value)
         return {"data": result}
