@@ -77,7 +77,7 @@ never receives raw pointer events — only the aggregated signals above.
 | G5 AI & Privacy | 34 | 32 | 0 | 2 | All real-key streams PASS (explain/summarize/translate/simplify/chat, concurrency 429, disconnect, busy 409, mid-stream key delete); AI-09 SKIP (bogus keys never stored); AI-17 mock-proven |
 | G6 Quiz | 18 | 17 | 0 | 1 | QUIZ-18 requires USR-07 first — PASS; QUIZ-04 keyless PASS; ephemeral Redis quiz (BE-32) PASS end-to-end |
 | G7 History/Highlights/Conversations | 20 | 20 | 0 | 0 | All PASS (HIS-18 in session 4); note: no conversation detail GET route; AI-12 + USR-21 also now PASS |
-| G8 Sync | 15 | 14 | 1 | 0 | SYN-05 FAIL: cursor has no tenant binding (contract §8.1 wants 400; no leak — queries filter user_id) |
+| G8 Sync | 15 | 15 | 0 | 0 | SYN-05 FIXED (cursor tenant binding `u`, §8.1) |
 | G9 Admin | 15 | 14 | 0 | 1 | ADM-11 SKIP (no role-change endpoint; LAST_ADMIN_LOCKOUT covered by integration suite); ADM-08: single shared `USER_SUSPENDED` code for suspended+banned (checklist corrected) |
 | G10 Security | 10 | 9 | 0 | 1 | SEC-07 SKIP (needs real OAuth app); SEC-09: validate endpoint checks the STORED key only (checklist corrected per §4.4) |
 
@@ -305,7 +305,7 @@ never receives raw pointer events — only the aggregated signals above.
 | SYN-02 | Paged pull | follow next_cursor to completion (211 rows, limit 2) | 106 pages, ordered, final cursor is a completed checkpoint | ✅ `9f30be56` |
 | SYN-03 | Incremental pull | new highlight, pull from final checkpoint | only the delta (1 row) returned | ✅ `a416cea6` |
 | SYN-04 | Malformed cursor | `"@@@bad@@"` | `400 INVALID_SYNC_CURSOR` | ✅ `b69f38c6` |
-| SYN-05 | Foreign-user cursor | user-B uses user-A position cursor | **FAIL — contract deviation**: accepted (`200`, returns B's own rows). Cursor payload carries NO tenant binding (keys strictly `{v,kind,t,anchor}`); no leak occurs because every query filters `user_id`, but §8.1 requires `400 INVALID_SYNC_CURSOR` | ❌ `151eb69f` (bugfix candidate) |
+| SYN-05 | Foreign-user cursor | user-B uses user-A position cursor | `400 INVALID_SYNC_CURSOR` before any content lookup (§8.1); cursor now carries opaque `u` tenant binding — missing/foreign `u` → 400, indistinguishable from malformed | ✅ `syn05-verify` (fix shipped) |
 | SYN-06 | Expired cursor (410) | cursor anchor older than 30 days (crafted padded b64url) | `410 CURSOR_EXPIRED` + `requires_full_sync:true` | ✅ `aa38144f` |
 | SYN-07 | Push happy (BE-23 semantics) | settings update with correct base_version | `200`; settings version bumped | ✅ `6a11f690` |
 | SYN-08 | Push create + duplicate create | create new entity, repeat same entity_id | first applied; repeat `409 SYNC_CONFLICT` (no silent upsert) | ✅ `523f4fde` |

@@ -78,7 +78,14 @@ async def test_list_without_filter_returns_200(
 def cursor_payload(**updates: object) -> dict:
     """Return a current valid cursor that tests can corrupt field by field."""
     now = datetime.now(timezone.utc).isoformat()
-    return {"v": 1, "kind": "checkpoint", "t": now, "anchor": now, **updates}
+    return {
+        "v": 1,
+        "kind": "checkpoint",
+        "t": now,
+        "anchor": now,
+        "u": "11111111-1111-1111-1111-111111111111",
+        **updates,
+    }
 
 
 @pytest.mark.asyncio
@@ -122,6 +129,38 @@ def test_cursor_version_requires_an_integer(version: object) -> None:
             sync_service.encode_cursor(cursor_payload(v=version))
         )
     assert failure.value.code == "INVALID_SYNC_CURSOR"
+
+
+@pytest.mark.asyncio
+async def test_foreign_tenant_cursor_rejected_before_content_lookup(
+    application: FastAPI, principal: Principal
+) -> None:
+    """§8.1: another user's cursor is a 400, indistinguishable from malformed."""
+    foreign = cursor_payload(u=str(uuid4()))  # not principal.user_id
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=application), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/sync/pull", json={"cursor": sync_service.encode_cursor(foreign)}
+        )
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_SYNC_CURSOR"
+
+
+@pytest.mark.asyncio
+async def test_cursor_missing_tenant_binding_is_malformed(
+    application: FastAPI,
+) -> None:
+    payload = cursor_payload()
+    del payload["u"]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=application), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/sync/pull", json={"cursor": sync_service.encode_cursor(payload)}
+        )
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_SYNC_CURSOR"
 
 
 def test_valid_position_cursor_preserves_uuid() -> None:
