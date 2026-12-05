@@ -76,8 +76,8 @@ never receives raw pointer events — only the aggregated signals above.
 | G4 BYOK Vault | 9 | 8 | 0 | 1 | KEY-05 PASS with the real Gemini key; KEY-09 SKIP nuance (bogus keys never stored — FR-KEY-03) |
 | G5 AI & Privacy | 34 | 32 | 0 | 2 | All real-key streams PASS (explain/summarize/translate/simplify/chat, concurrency 429, disconnect, busy 409, mid-stream key delete); AI-09 SKIP (bogus keys never stored); AI-17 mock-proven |
 | G6 Quiz | 18 | 17 | 0 | 1 | QUIZ-18 requires USR-07 first — PASS; QUIZ-04 keyless PASS; ephemeral Redis quiz (BE-32) PASS end-to-end |
-| G7 History/Highlights/Conversations | | | | | |
-| G8 Sync | | | | | |
+| G7 History/Highlights/Conversations | 20 | 20 | 0 | 0 | All PASS (HIS-18 in session 4); note: no conversation detail GET route; AI-12 + USR-21 also now PASS |
+| G8 Sync | 15 | 14 | 1 | 0 | SYN-05 FAIL: cursor has no tenant binding (contract §8.1 wants 400; no leak — queries filter user_id) |
 | G9 Admin | | | | | |
 | G10 Security | | | | | |
 
@@ -186,7 +186,7 @@ never receives raw pointer events — only the aggregated signals above.
 | USR-18 | Usage after AI calls (BE-20) | 4 real streams, then `GET /users/me/usage?period=day` | per-day per-(provider,model) `request_count:4`, `input_tokens:776`, `output_tokens:702` | ✅ `23e2b2e0` |
 | USR-19 | Usage period params | `?period=month&from=<yyyy-mm-01>&to=<yyyy-mm-28>` | `200`; month aggregation; invalid dates → `422 VALIDATION_ERROR` | ✅ `100e9b69` (shape+422; no AI traffic yet) |
 | USR-20 | GDPR export | `GET $B/users/me/export` with `$H` | `200`; JSON bundle attachment headers (`Content-Disposition`); contains only LIVE rows (no tombstones) | ✅ `473c274f` |
-| USR-21 | Export excludes deleted data | delete a conversation (HIS-14), re-export | deleted row absent from bundle | DEFER → G7 |
+| USR-21 | Export excludes deleted data | delete a conversation, re-export | deleted row absent from bundle | ✅ `a328c72c` |
 | USR-22 | Reading insights | `GET /users/me/reading-insights?from=...&to=...` (from/to REQUIRED) | `200`; per-domain aggregates incl. `avg_quiz_score`, `quiz_trend`, `assist_request_rate`, `difficulty_signal`, `sample_size`, `has_sufficient_data` | ✅ `1416e84f` |
 | USR-23 | Insights privacy mode | privacy on, ephemeral generate, re-read | no NEW signals (ephemeral quiz excluded from history + insights); aggregates read only stored rows | ✅ `51bf9fda` |
 | USR-24 | Change password | `PATCH $B/users/me/password` `{"current_password":"$PASS","new_password":"..."}` | `200`; every OTHER session revoked with reason `security`, current session + refresh chain stay alive (§3.9) | ✅ `639b0691` |
@@ -223,7 +223,7 @@ never receives raw pointer events — only the aggregated signals above.
 | AI-09 | Invalid stored key | stream with a bad stored key | SKIP — bogus keys are rejected at POST (FR-KEY-03 validation gate, KEY-06); the stream-level invalid-key path needs a key that passes ping but fails generation | SKIP |
 | AI-10 | Conversation owner isolation | stream with foreign/nonexistent conversation_id | `404 CONVERSATION_NOT_FOUND` | ✅ `bdf7a04e` |
 | AI-11 | Tab context mismatch | existing bound conversation, different `reading_session_id` | `400 TAB_CONTEXT_MISMATCH` before writes/lease | ✅ `b912bb8f` |
-| AI-12 | Cleared-history exemption | anonymize history (`DELETE /reading/history`), resume conversation with `page_url` | allowed despite URL (page_url NULL row) | ⬜ |
+| AI-12 | Cleared-history exemption | NULL-page_url conversation resumed with a different page_url (after bind) | allowed — URL check skipped when `conversations.page_url` IS NULL (§5.1 cleared-history exemption; the session-bind check still applies) | ✅ `a1418666` |
 | AI-13 | 2-streams admission limit | open 2 streams same user, then 3rd | 3rd → `429 STREAM_CONCURRENCY_EXCEEDED` + `Retry-After: 30` (2 admitted) | ✅ (parallel run) |
 | AI-14 | page_content 100 KB cap | 102,401-byte page_content | `422 VALIDATION_ERROR` at boundary | ✅ `22e59cdb` |
 | AI-15 | selected_text 10 KB cap | 10,001-byte selected_text | `422 VALIDATION_ERROR` | ✅ `ea996568` |
@@ -276,46 +276,46 @@ never receives raw pointer events — only the aggregated signals above.
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| HIS-01 | Record visit | `POST $B/reading/history` `{page_url, page_title, reading_time_seconds:45}` | `201`; row with `visited_at` | ⬜ |
-| HIS-02 | Dwell bounds | `reading_time_seconds:86401` | `422 VALIDATION_ERROR`; `page_url` > 8192 chars → 422 | ⬜ |
-| HIS-03 | Revisit updates | POST same URL again | row updated (visited_at/reading time), no duplicate | ⬜ |
-| HIS-04 | History list | `GET $B/reading/history?page=1&page_size=20` | `200` paginated | ⬜ |
-| HIS-05 | History filters (BE-28) | `?from=2026-01-01&to=2026-12-01&domain=example.com` | filtered; range > 366 days → `422 VALIDATION_ERROR` | ⬜ |
-| HIS-06 | History stats | `GET $B/reading/history/stats?from=...&to=...` | `200`; aggregates incl. `visited_at`-bucketed data | ⬜ |
-| HIS-07 | Clear history (anonymize) | `DELETE $B/reading/history` | `204`; conversations' `page_url` NULLed (AI-12 relies on this) | ⬜ |
-| HIS-08 | Create highlight | `POST $B/reading/highlights` `{page_url, highlighted_text, color}` | `201`; per-page limit 200 enforced | ⬜ |
-| HIS-09 | Highlight 200/page limit | 201st highlight same URL | `422 VALIDATION_ERROR` (documented limit) | ⬜ |
-| HIS-10 | Highlights list + page filter | `GET $B/reading/highlights?page=1&page_size=50&page_url=...` | `200`; tombstones excluded | ⬜ |
-| HIS-11 | Edit highlight note/color (BE-26) | `PATCH $B/reading/highlights/{id}` | `200`; version+1; updated_at stamped | ⬜ |
-| HIS-12 | Delete highlight | `DELETE .../highlights/{id}` | `204`; soft-delete (tombstone) | ⬜ |
-| HIS-13 | Delete foreign highlight | user-B deletes user-A highlight | typed 403/404 per §7.9 | ⬜ |
-| HIS-14 | Create conversation (via AI) | AI-01 creates conversation | appears in `GET $B/conversations` | ⬜ |
-| HIS-15 | Conversation list search | `GET $B/conversations?search=keyword` | ILIKE match over title (§9.2-style search per §7.1) | ⬜ |
-| HIS-16 | Messages pagination | `GET $B/conversations/{id}/messages?page=1&page_size=20` | `200`; only owner's messages | ⬜ |
-| HIS-17 | Rename conversation (BE-26) | `PATCH $B/conversations/{id}` `{title}` | `200`; version+1 | ⬜ |
-| HIS-18 | Delete streaming conversation | `DELETE $B/conversations/{id}` while stream active | `409 CONVERSATION_BUSY` (must stop stream first) | ⬜ |
-| HIS-19 | Delete conversation | `DELETE $B/conversations/{id}` | `204`; tombstone; excluded from list + sync | ⬜ |
-| HIS-20 | Bulk delete (BE-26) | `DELETE $B/conversations` | `200` with per-row summary; rows in active streams skipped | ⬜ |
+| HIS-01 | Record visit | `POST $B/reading/history` | `201` row with `visited_at` | ✅ `52895fd0` |
+| HIS-02 | Dwell bounds | `reading_time_seconds:86401`; `page_url` > 8192 | both `422 VALIDATION_ERROR` | ✅ `9e75a3f0` |
+| HIS-03 | Revisit updates | POST same URL again | same row updated (no duplicate); revisit response is also `201` (upsert response shape) | ✅ `60a4d9a4` |
+| HIS-04 | History list | paginated GET | `200` page meta + items | ✅ `416d9a2d` |
+| HIS-05 | History filters (BE-28) | from/to/domain + oversize range | filtered `200`; >366 days `422` | ✅ `56980869` |
+| HIS-06 | History stats | stats with from/to | `200`; articles_count/total_reading_time/top_domains | ✅ `d9beab5e` |
+| HIS-07 | Clear history (anonymize) | `DELETE $B/reading/history` | `204`; live conversations' `page_url` NULLed (DB check) | ✅ `0fb03609` |
+| HIS-08 | Create highlight | POST | `201` | ✅ `d5c29b78` |
+| HIS-09 | Highlight 200/page limit | 201st same URL | `422 VALIDATION_ERROR` ("Page already holds 200 highlights") | ✅ `b136827f` |
+| HIS-10 | Highlights list + page filter | GET with page_url | `200`; 200 rows total, page slice works | ✅ `212f50be` |
+| HIS-11 | Edit highlight note/color (BE-26) | `PATCH .../highlights/{id}` `{color,user_note}` | `200`; version incremented server-side (version-free request, unlike settings) | ✅ `28b3ab77` |
+| HIS-12 | Delete highlight | DELETE | `204` tombstone | ✅ `25a5ecf0` |
+| HIS-13 | Delete foreign highlight | foreign/unknown id | `404 HIGHLIGHT_NOT_FOUND` (anti-enumeration) | ✅ `6f9f636c` |
+| HIS-14 | Create conversation (via AI) | AI stream | appears in list | ✅ `e2b55815` |
+| HIS-15 | Conversation list search | `?search=` | ILIKE title match | ✅ `7ea40e08` |
+| HIS-16 | Messages pagination | GET messages | `200`; user+assistant pair only | ✅ `725567ab` |
+| HIS-17 | Rename conversation (BE-26) | `PATCH /conversations/{id}` `{title}` (version-free) | `200`; version+1 | ✅ `bf9769cd` |
+| HIS-18 | Delete streaming conversation | DELETE mid-stream | `409 CONVERSATION_BUSY` | ✅ `f03fd448` (session 4) |
+| HIS-19 | Delete conversation | DELETE | `204`; excluded from list. Note: NO `GET /conversations/{id}` detail route exists (probe returns 405) — tombstone exclusion is observable only via the list | ✅ `9c15b175` |
+| HIS-20 | Bulk delete (BE-26) | `DELETE /conversations` | `200` `{deleted_count:2, skipped_streaming:0}` | ✅ `c8b16d2c` |
 
 ## G8 — Multi-Device Sync (Feature J)
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| SYN-01 | Initial full pull | `POST $B/sync/pull` `{cursor:null, limit:100}` | `200`; rows + `next_cursor`/`has_more`; checkpoint on final page | ⬜ |
-| SYN-02 | Paged pull | follow `next_cursor` until `has_more:false` | each page ≤ limit; ordered by (updated_at, entity_type, id) | ⬜ |
-| SYN-03 | Incremental pull | write a new row, pull with stored checkpoint | only the delta returned | ⬜ |
-| SYN-04 | Malformed cursor | `cursor:"@@@bad@@"` | `400 INVALID_SYNC_CURSOR` | ⬜ |
-| SYN-05 | Foreign-user cursor | user-B uses user-A cursor | `400 INVALID_SYNC_CURSOR` (tenant binding; indistinguishable from malformed) | ⬜ |
-| SYN-06 | Expired cursor (410) | cursor anchor older than 30 days (manual DB tweak) | `410 CURSOR_EXPIRED` + `requires_full_sync:true` | ⬜ |
-| SYN-07 | Push happy (BE-23 semantics) | push settings `update` mutation with correct `base_version` | `200`; applied; settings `version` bumped | ⬜ |
-| SYN-08 | Push create + duplicate create | push `create` for new entity, repeat same `entity_id` | first applied; repeat `409 SYNC_CONFLICT` | ⬜ |
-| SYN-09 | Push stale version | `base_version` behind server | `409 SYNC_CONFLICT` (kept distinct from SETTINGS_VERSION_CONFLICT per BE-32) | ⬜ |
-| SYN-10 | Push pair check (BE-32) | settings mutation `{"default_provider":"openai","default_model":"bogus-model"}` | `400 INVALID_PROVIDER_MODEL_PAIR` `field="default_model"` via shared helper | ⬜ |
-| SYN-11 | Push create without base_version | `create` mutation, no base_version | applied (BE-23/32 semantics), idempotent on repeat | ⬜ |
-| SYN-12 | Batch limit 100 (BE-31) | 101 mutations in one push | `422 VALIDATION_ERROR` (schema cap) | ⬜ |
-| SYN-13 | Payload size cap 256 KB (BE-31) | oversized serialized batch | documented rejection per §8.3 | ⬜ |
-| SYN-14 | Push atomicity | batch with one invalid mutation | whole batch rejected; no partial writes (DB check) | ⬜ |
-| SYN-15 | Tombstones in pull | delete a conversation, pull | tombstone delivered (30-day retention) so devices delete locally | ⬜ |
+| SYN-01 | Initial full pull | `{cursor:null, limit:100}` | `200`; combined groups (conversations/highlights/settings) + `next_cursor`; position cursor when has_more | ✅ `2e4724ec` |
+| SYN-02 | Paged pull | follow next_cursor to completion (211 rows, limit 2) | 106 pages, ordered, final cursor is a completed checkpoint | ✅ `9f30be56` |
+| SYN-03 | Incremental pull | new highlight, pull from final checkpoint | only the delta (1 row) returned | ✅ `a416cea6` |
+| SYN-04 | Malformed cursor | `"@@@bad@@"` | `400 INVALID_SYNC_CURSOR` | ✅ `b69f38c6` |
+| SYN-05 | Foreign-user cursor | user-B uses user-A position cursor | **FAIL — contract deviation**: accepted (`200`, returns B's own rows). Cursor payload carries NO tenant binding (keys strictly `{v,kind,t,anchor}`); no leak occurs because every query filters `user_id`, but §8.1 requires `400 INVALID_SYNC_CURSOR` | ❌ `151eb69f` (bugfix candidate) |
+| SYN-06 | Expired cursor (410) | cursor anchor older than 30 days (crafted padded b64url) | `410 CURSOR_EXPIRED` + `requires_full_sync:true` | ✅ `aa38144f` |
+| SYN-07 | Push happy (BE-23 semantics) | settings update with correct base_version | `200`; settings version bumped | ✅ `6a11f690` |
+| SYN-08 | Push create + duplicate create | create new entity, repeat same entity_id | first applied; repeat `409 SYNC_CONFLICT` (no silent upsert) | ✅ `523f4fde` |
+| SYN-09 | Push stale version | base_version behind server | `409 SYNC_CONFLICT` + `server_record` (distinct from SETTINGS_VERSION_CONFLICT) | ✅ `9b459ed9` |
+| SYN-10 | Push pair check (BE-32) | `{openai, bogus-model}` via push | `400 INVALID_PROVIDER_MODEL_PAIR` `field=default_model` via shared helper | ✅ `bd77af7c` |
+| SYN-11 | Push create without base_version | create (base_version omitted), repeat | create applied (version=1); repeat create `409 SYNC_CONFLICT` per §8.2 (checklist's “idempotent on repeat” corrected — duplicates never silently upsert) | ✅ `31c75356` |
+| SYN-12 | Batch limit 100 (BE-31) | 101 mutations | `422 VALIDATION_ERROR` (schema cap) | ✅ `adf0d870` |
+| SYN-13 | Payload size cap 256 KB (BE-31) | 300 KB serialized batch | `422 VALIDATION_ERROR` | ✅ `798b0e05` |
+| SYN-14 | Push atomicity | batch: 1 valid create + 1 invalid update | whole batch `400 INVALID_SYNC_MUTATION` ("Unknown or unowned sync entity"); no partial writes (list check) | ✅ `656ea3f2` / `c1ad7d04` |
+| SYN-15 | Tombstones in pull | delete a conversation, pull from checkpoint | tombstone delivered (`is_deleted:true`, same id) | ✅ `580c4125` |
 
 ## G9 — Admin Telemetry & Management (role `admin`)
 
