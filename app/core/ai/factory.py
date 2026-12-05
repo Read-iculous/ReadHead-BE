@@ -16,7 +16,12 @@ DEFAULT_MODELS = {
 # aliases the documented `claude-3-5-sonnet` default.
 SUPPORTED_MODELS = {
     "openai": {"gpt-4o-mini", "gpt-4o"},
-    "gemini": {"gemini-1.5-flash", "gemini-1.5-pro"},
+    "gemini": {
+        "gemini-1.5-flash",
+        "gemini-1.5-pro",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-3.5-flash-lite",
+    },
     "claude": {"claude-3-5-sonnet-latest", "claude-3-5-sonnet", "claude-3-haiku"},
 }
 

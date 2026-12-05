@@ -26,7 +26,7 @@
 ## 3. External AI Integration
 | Provider | Integration Method | Supported Models (Initial) |
 |---|---|---|
-| **Google Gemini** | Google GenAI SDK / Async HTTP | `gemini-1.5-flash`, `gemini-1.5-pro` |
+| **Google Gemini** | Google GenAI SDK / Async HTTP | `gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-3.1-flash-lite-preview`, `gemini-3.5-flash-lite` |
 | **OpenAI** | Official `openai` Python SDK (Async) | `gpt-4o-mini`, `gpt-4o` |
 | **Anthropic** | Official `anthropic` Python SDK (Async) | `claude-3-5-sonnet`, `claude-3-haiku` |
 
