@@ -144,7 +144,7 @@ All paginated list endpoints share one convention:
   }
   ```
 - **Error codes**: `409 EMAIL_ALREADY_EXISTS` (duplicate), `422 VALIDATION_ERROR` (password out of 8–72 bytes, NUL, or email invalid/over 255 normalized characters).
-- **Status**: The email-verification gate and the `verification_email_sent` field described above are planned — BE-19; not yet implemented (see `implementation-status.md`).
+- **Status**: The email-verification gate and the `verification_email_sent` field described above are **Live since BE-19**.
 
 ### 2.2 POST `/api/v1/auth/login`
 - **Description**: Authenticate with email and password. Accounts with `is_verified = FALSE` are BLOCKED before session issuance.
@@ -173,7 +173,7 @@ All paginated list endpoints share one convention:
     }
   }
   ```
-- **Status**: the `403 EMAIL_NOT_VERIFIED` login gate described above is planned — BE-19; not yet implemented.
+- **Status**: the `403 EMAIL_NOT_VERIFIED` login gate described above is **Live since BE-19**.
 
 ### 2.3 POST `/api/v1/auth/oauth/google`
 - Provider responses are validated before account lookup/writes: bounded string subject/email, explicit verified flag, numeric expiry, matching audience and trusted issuer. Malformed identity payloads return `401 TOKEN_INVALID`, never a database/attribute error.
@@ -1412,7 +1412,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     }
   }
   ```
-- **Error codes**: `403 FORBIDDEN_RESOURCE` (non-admin), `400 CANNOT_MODIFY_SELF_STATUS`, `400 LAST_ADMIN_LOCKOUT` (planned — BE-27), `404 USER_NOT_FOUND`.
+- **Error codes**: `403 FORBIDDEN_RESOURCE` (non-admin), `400 CANNOT_MODIFY_SELF_STATUS`, `400 LAST_ADMIN_LOCKOUT` (Live since BE-27), `404 USER_NOT_FOUND`.
 
 ### 9.4 GET `/api/v1/admin/feedback`
 - **Description**: Retrieve user satisfaction logs and categorized problem reports (BR-15).
@@ -1444,7 +1444,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 9.5 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19, **implemented 2026-11-29**)
 - **Description**: Lets an administrator trigger the same password-reset email a user would receive from "forgot password", backing the admin portal's reset-password-link button. The link/token mechanics, TTL (30 minutes, ADR-021) and revocation semantics are identical to `POST /auth/forgot-password` (§2.7.3): the user sets the new password themselves via `POST /auth/reset-password`; admins never set or view passwords.
 - **Anti-abuse**: Response is neutral regardless of the target's existence/state (same anti-enumeration rule). Shares the per-email resend cap (3/hour) and logs the admin actor for audit. Rate-limited by the shared auth bucket plus the per-email cap.
-- **OAuth-only accounts (planned — BE-19)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email instead informs the user that the account signs in via a social provider and provides a link that lets them set a password for the first time (dual-auth); no reset token is issued against a nonexistent credential. (Dual-auth semantics align with BE-29's `NO_PASSWORD_SET` guidance; the endpoint itself ships with BE-19.)
+- **OAuth-only accounts (Live since BE-19)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email instead informs the user that the account signs in via a social provider and provides a link that lets them set a password for the first time (dual-auth); no reset token is issued against a nonexistent credential. (Dual-auth semantics align with BE-29's `NO_PASSWORD_SET` guidance; the endpoint itself ships with BE-19.)
 - **Privacy guard**: No per-user usage or reading data is revealed by this endpoint.
 - **Audit**: a successful dispatch writes one `admin_audit_logs` row (`actor_user_id`, `target_user_id`, `action = password_reset_link_sent`, `request_id` = HTTP correlation id) alongside the existing log line — see §9.6. (Live since BE-27)
 - **Auth**: Required (Role `admin`)
