@@ -1,5 +1,7 @@
 # Local Development Setup Guide
 
+> Current local User-ID workflow: follow the Vietnamese [installation and usage guide](../../../ReadHead-FE/.docs/huong-dan-cai-dat-va-su-dung.md) for complete setup. JWT/OAuth login is disabled in the default development mode; create a profile with `python -m app.cli.create_dev_user`.
+
 ## 1. Prerequisites
 - **Python**: Version 3.10, 3.11, or 3.12 installed.
 - **PostgreSQL**: Version 15+ running locally (e.g., standard PostgreSQL service or Docker container).

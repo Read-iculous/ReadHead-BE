@@ -220,3 +220,5 @@ erDiagram
   - `ai_feedback(user_id, message_id)`: Unique index enforcing one active rating per user per message.
 
 - Session validation/chain indexes and tombstone-inclusive sync indexes: see `.docs/database/schema.md` §3.
+
+Named profile onboarding uses the existing one-to-one users → user_settings relation in a single transaction. No relationships or cascade rules change. It does not create AuthSession/OAuthAccount records.

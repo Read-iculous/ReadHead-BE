@@ -61,7 +61,13 @@ class ReadHeadApplication(FastAPI):
             ),
             allow_credentials=True,
             allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type", "Accept", "X-Request-ID"],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                "Accept",
+                "X-Request-ID",
+                "X-User-ID",
+            ],
             expose_headers=["X-Request-ID", "Retry-After"],
         )
 

@@ -17,7 +17,7 @@ Core user account registry.
 |---|---|---|---|---|
 | `id` | `UUID` | NO | `gen_random_uuid()` | Primary Key |
 | `email` | `VARCHAR(255)` | NO | — | Unique user email address |
-| `hashed_password` | `VARCHAR(255)` | YES | NULL | Salted bcrypt hash (NULL for OAuth-only users) |
+| `hashed_password` | `VARCHAR(255)` | YES | NULL | Salted bcrypt hash (NULL for OAuth-only users and named development profiles) |
 | `full_name` | `VARCHAR(150)` | YES | NULL | Display name |
 | `avatar_url` | `TEXT` | YES | NULL | Profile image URL |
 | `role` | `VARCHAR(20)` | NO | `'user'` | User authorization role: `'user'`, `'admin'` |
@@ -278,3 +278,7 @@ Synchronized creates/updates, soft deletes, message appends and history clearanc
 | `idx_refresh_tokens_session` | `refresh_tokens` | `(session_id)` | Chain revocation and cleanup |
 | `idx_conversations_sync` | `conversations` | `(user_id, updated_at, id)` | Unified sync including tombstones |
 | `idx_highlights_sync` | `highlights` | `(user_id, updated_at, id)` | Unified sync including tombstones |
+
+## Named development profiles (2026-12-05)
+
+Onboarding reuses existing users/user_settings columns without DDL changes. The required unique email is a reserved synthetic `profile-{uuidhex}@profiles.readhead.invalid`, never delivered to and never marked verified. Display names remain non-unique. `POST /profiles` always creates a normal active user and preferences atomically; no AuthSession/JWT row. New-profile preferences disable proactive assistance until explicitly enabled. Existing account/settings defaults and rows are unchanged. No Alembic migration is required for this insertion flow.

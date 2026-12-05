@@ -21,7 +21,7 @@ from app.core.ai.cleanup import shielded_cleanup
 from app.core.ai.errors import provider_error
 from app.core.ai.factory import DEFAULT_MODELS, ProviderFactory
 from app.core.ai.grounding import attribution, build_messages
-from app.core.auth import Principal
+from app.core.auth import Principal, revalidate_principal
 from app.core.config import get_settings
 from app.core.database import transaction
 from app.core.exceptions import AppException
@@ -46,6 +46,7 @@ def paragraph_fingerprint(text: str) -> str:
     """
     normalized = " ".join(text.split()).casefold()
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
 
 HEARTBEAT_FRAME = ": hb\n\n"
 HEARTBEAT_INTERVAL = 8
@@ -134,9 +135,7 @@ async def prepare(principal: Principal, data: AiStreamRequest) -> PreparedStream
         async with transaction() as db:
             # Bind/stream admission share this user-row lock, closing their race window.
             stamp = await sync_stamp(db, principal.user_id)
-            from app.services.auth_service import checked_session
-
-            await checked_session(db, principal.user_id, principal.session_id, False)
+            await revalidate_principal(db, principal)
             current_settings = await settings_for(db, principal.user_id)
             if current_settings.privacy_mode_enabled and not private:
                 # Privacy became active after the first read. Use only private input.
@@ -338,7 +337,9 @@ async def check_stream_revocation(principal: Principal) -> None:
     try:
         if await redis.client.exists(f"revoked_users:{principal.user_id}"):
             raise AppException(401, "USER_SUSPENDED", "Account was suspended")
-        if await redis.client.exists(f"revoked_sessions:{principal.session_id}"):
+        if not principal.development and await redis.client.exists(
+            f"revoked_sessions:{principal.session_id}"
+        ):
             raise AppException(401, "UNAUTHORIZED", "Session has ended")
     except RedisError:
         pass  # ADR-010: declared degraded-stream policy.

@@ -301,3 +301,8 @@
   2. On success, **every other `auth_sessions` row of the user is revoked with reason `security`** while the **current session is kept alive** — the calling device stays signed in; all other devices must log in again.
   3. OAuth-only accounts (NULL `hashed_password`) receive **`400 NO_PASSWORD_SET`**; they have no password to change, and setting an initial password in-app is out of MVP scope (admin reset-link path only).
 - **Consequences**: Stolen sessions on other devices are cut off immediately without disturbing the legitimate caller; OAuth-only users get an explicit domain error instead of a generic failure. See `.docs/technical/auth-flow.md` §2.10.
+
+
+## User-ID flow activation — owner decision, 2026-12-05
+
+The owner requested disabling the previous auth flow. Default development runtime now selects X-User-ID only, not an additional JWT bypass. Old Bearer resolver and auth router remain in source for explicit rollback but are not selected/registered while DEV_USER_ID_AUTH_ENABLED=true. OpenAPI describes the selected flow. JWT secrets are needed only for legacy mode; encryption and data-owner/account-state checks continue. Production cannot start in User-ID mode. No schema change.

@@ -12,11 +12,12 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     environment: str = "development"
+    dev_user_id_auth_enabled: bool = True
     debug: bool = False
     port: int = 8000
     database_url: str
     redis_url: str = "redis://localhost:6379/0"
-    jwt_secret_key: SecretStr
+    jwt_secret_key: SecretStr = SecretStr("")
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = Field(15, ge=1)
     refresh_token_expire_days: int = Field(30, ge=1)
@@ -69,12 +70,20 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_secrets(self) -> "Settings":
         """Fail startup on invalid, weak or reused secrets."""
+        if self.dev_user_id_auth_enabled and self.environment != "development":
+            raise ValueError("DEV_USER_ID_AUTH_ENABLED is only allowed in development")
         signing = self.jwt_secret_key.get_secret_value()
-        if len(signing) < 32 or signing.startswith("change_this"):
+        if not self.dev_user_id_auth_enabled and (
+            len(signing) < 32 or signing.startswith("change_this")
+        ):
             raise ValueError(
                 "JWT_SECRET_KEY must be a generated secret of at least 32 characters"
             )
-        if self.jwt_algorithm not in {"HS256", "HS384", "HS512"}:
+        if not self.dev_user_id_auth_enabled and self.jwt_algorithm not in {
+            "HS256",
+            "HS384",
+            "HS512",
+        }:
             raise ValueError("Use an explicitly supported HMAC JWT algorithm")
         keys = self.keyring
         if self.current_key_version not in keys or any(

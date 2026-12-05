@@ -1,8 +1,13 @@
 # API Endpoints Specification
 
+> **Luồng hiện tại (2026-12-05): User ID only.** `DEV_USER_ID_AUTH_ENABLED=true` là mặc định trong cấu hình development. API nghiệp vụ chỉ nhận `X-User-ID: <UUID user active>`; không fallback sang Bearer. Các route `/api/v1/auth/*` (login/register/OAuth/refresh/logout/verify/reset) không được đăng ký trong chế độ này. Swagger dùng header X-User-ID, không có nút Bearer cho các API này. JWT secret không bắt buộc khi dùng luồng mới. Mã JWT/OAuth cũ được giữ để rollback: đặt flag false, cấu hình JWT secret rồi restart. Chế độ User ID vẫn chỉ dành cho local development.
+
+
 > **Planned items**: Contract details or sections carrying a `BE-xx` label (e.g. "planned — BE-19") are **planned but NOT yet implemented**. See `.docs/development/implementation-status.md` for the actual implementation status.
 
 Base URL: `/api/v1`
+
+**Active inventory**: 48 HTTP operations ở User-ID mode; 57 khi rollback sang JWT. Mục 2 (`/auth/*`) bên dưới là contract legacy, không tồn tại trên server User-ID mode (404). Các API `/users`, `/api-keys`, `/ai`, `/quiz`, `/reading`, `/conversations`, `/sync`, `/admin` giữ payload/response nghiệp vụ và nhận X-User-ID thay JWT.
 
 Text destined for PostgreSQL TEXT/VARCHAR/JSONB, including URL/search query parameters, must be valid UTF-8 Unicode without NUL (`U+0000`). Invalid request text returns `422 VALIDATION_ERROR` with the field location before persistence; it is rejected rather than silently stripped. Invalid text inside sync mutations returns `400 INVALID_SYNC_MUTATION` and rolls back the entire batch. Invalid provider-generated persistent content is an upstream error (`UPSTREAM_AI_ERROR`), not a client validation or database error.
 
@@ -1529,3 +1534,17 @@ Cross-cutting attack scenarios and the mandated mitigations. Endpoint-specific r
 
 ### 10.8 Validate-Endpoint Abuse
 - The validate ping hits external providers; it is covered by the general API rate bucket (`API_REQUESTS_PER_MINUTE`) and must not be used as a free oracle — responses reveal only `valid: true/false` or the two documented failure codes (`400 KEY_VALIDATION_FAILED`, `502 UPSTREAM_AI_ERROR`).
+
+## Named profile onboarding (2026-12-05)
+
+### POST /api/v1/profiles
+
+- **Description**: Create an isolated named profile for the current User-ID development flow. Registered only when DEV_USER_ID_AUTH_ENABLED=true; the service also requires environment development. Legacy JWT mode does not register it.
+- **Auth**: Public; auth rate bucket, IP-scoped (default 20/min). X-User-ID cannot bypass this bucket.
+- **Request body**: `{full_name: string, profile_id?: UUID-v4}`. Name is trimmed before 1–150 character validation; NUL/unknown fields rejected. The optional UUID is an idempotent setup ID, generated server-side if omitted; the extension retains it on manual retries.
+- **Response**: 201 `Envelope<UserResponse>`. A replay of the same active profile ID/name returns the same profile. Matching a display name alone never retrieves a user.
+- **DB behavior**: Insert users and default user_settings in one transaction. Always role user, active, no password, unverified reserved internal email `profile-{uuidhex}@profiles.readhead.invalid`; no email dispatch or AuthSession. New onboarding settings choose the supported gemini-3.5-flash-lite and proactive OFF. No schema change/migration.
+- **Errors**: 422 VALIDATION_ERROR; 409 PROFILE_ID_CONFLICT for an ID belonging to another/non-active account; 429 RATE_LIMIT_EXCEEDED; 404 NOT_FOUND if onboarding is disabled.
+- **Implemented in**: `app/routers/profiles.py`, `app/services/profile_service.py`, `app/schemas/profile.py`.
+
+This is name-based onboarding, not proof of identity. Business APIs still require the profile UUID in X-User-ID. The frontend persists ID + chosen backend in trusted local storage; no name-based account enumeration endpoint exists. Shared trusted testing is distinct from a public production deployment.

@@ -23,6 +23,7 @@ PUBLIC_AUTH_PATHS = frozenset(
         "/api/v1/auth/oauth/google",
         "/api/v1/auth/oauth/github",
         "/api/v1/auth/refresh",
+        "/api/v1/profiles",
     }
 )
 
@@ -78,8 +79,18 @@ class OperationalMiddleware:
             """Keep early rate-limit responses inside correlation and telemetry."""
             nonlocal user_token
             uid = None
+            if get_settings().dev_user_id_auth_enabled:
+                from uuid import UUID
+
+                try:
+                    uid = str(UUID(request.headers.get("x-user-id", "")))
+                except ValueError:
+                    pass
             header = request.headers.get("authorization", "")
-            if header.lower().startswith("bearer "):
+            if (
+                not get_settings().dev_user_id_auth_enabled
+                and header.lower().startswith("bearer ")
+            ):
                 try:
                     uid = decode_token(header[7:], "access")["sub"]
                 except AppException:
@@ -93,6 +104,7 @@ class OperationalMiddleware:
                 group = (
                     "auth"
                     if path.startswith("/api/v1/auth/")
+                    or path.rstrip("/") == "/api/v1/profiles"
                     else (
                         "ai"
                         # Quiz history reads (BE-22) cost no generation and use

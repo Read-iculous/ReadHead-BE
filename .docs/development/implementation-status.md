@@ -154,3 +154,19 @@ The separate opt-in live browser/database script is `tests/manual/verify_swagger
 - Bind requests require Redis coordination; during its outage new rebinding returns `503 SERVICE_DEGRADED`. Existing/new streams otherwise follow the documented degraded concurrency/cancellation policy.
 - `PERSISTENCE_FAILED` retains text in the current client UI for copying; no retry-save API exists in the MVP.
 - Local `.env` is ignored and contains generated development secrets; no credentials are committed. Host service ports are configurable in Docker Compose. No production deployment or default admin account is created automatically.
+
+
+## Local extension identity mode (2026-12-05)
+
+Owner explicitly requested User ID with no token auth for the basic extension. Added opt-in development-only `DEV_USER_ID_AUTH_ENABLED`, X-User-ID admission for active existing users, CORS header support, UUID-based local rate identity, AI/quiz revalidation without synthetic AuthSession, and `app.cli.create_dev_user`. Default JWT behavior remains in place. No migration. This enables local integration, not public no-auth deployment. Regression tests cover disabled mode, malformed/missing identity, active-user admission/revalidation and production configuration rejection.
+
+
+## User-ID flow made active; legacy auth disabled (2026-12-05)
+
+Owner requested commenting/disabling the old auth flow to use the new one. User-ID mode is now the default development configuration. `get_current_user` selects the header-only dependency at startup; no JWT fallback or Bearer OpenAPI security applies in this mode. JWT/OAuth route registration is commented/documented and skipped (47 active HTTP operations versus 57 legacy). JWT signing secret is optional for this mode; AES keyring validation remains required. Set `DEV_USER_ID_AUTH_ENABLED=false`, supply JWT secret, then restart for an explicit legacy rollback. No migration. Existing JWT regressions select false explicitly in test defaults; startup/OpenAPI regressions test both configurations in fresh subprocesses.
+
+Verification: 40 targeted tests passed (identity/default/legacy startup selection, Bearer rejection, CORS, envelope regressions and vault), Ruff/Black passed on changed Python files, and Mypy passed all 89 app files. Startup/OpenAPI checks use fresh isolated processes and do not connect to live storage. Full database integration was not rerun.
+
+### Named-profile extension onboarding (2026-12-05)
+
+Added public, auth/IP-limited `POST /profiles` only in User-ID development mode (48 active HTTP operations; legacy JWT mode remains 57). Names create new normal profiles, not name-based account access. Existing users/user_settings schema reused; both insert atomically. Setup UUID makes manual retry idempotent without changing existing roles or moderation states. Synthetic email is unverified and never dispatched. Targeted onboarding/development-identity suite: 27 passing tests; Ruff/Black and Mypy app checked. A disposable real PostgreSQL API workflow created two same-name isolated profiles, verified settings, retried one ID, then deleted exactly those test accounts. No provider calls.

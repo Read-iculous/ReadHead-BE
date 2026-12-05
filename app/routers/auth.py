@@ -1,4 +1,4 @@
-"""Public registration, login, OAuth and session token endpoints."""
+"""Legacy auth endpoints; router registration is disabled in User-ID mode."""
 
 from fastapi import APIRouter, Depends, Request, Response
 
