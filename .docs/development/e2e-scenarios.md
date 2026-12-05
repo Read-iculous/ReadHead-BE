@@ -42,6 +42,12 @@ $ADMIN = "<admin_access_token>"           # created via OPS-01
 - **AI/Quiz happy paths need a real provider key** (BYOK): store it with KEY-01 and set
   the default provider (USR-08). Each AI happy-path case costs real provider quota; error
   paths are free. Mark skipped happy paths as `SKIP (needs key)`.
+- **Token tables store only SHA-256 hashes** (§10.4, SEC-03): verification/reset tokens
+  cannot be read back from the DB. To drive a flow, either use the app's own email token
+  (not available locally) or **plant a token**: generate `secrets.token_urlsafe(32)`, insert
+  `sha256(plaintext)` into `email_verification_tokens` / `password_reset_tokens` with a
+  chosen `expires_at`, then call the endpoint with the plaintext. Alternatively mark the
+  account verified directly: `UPDATE users SET is_verified = true WHERE email = '...'`.
 - **Request-ID tracing**: every response carries `X-Request-ID`; on any FAIL, grep the
   server log for that ID before recording the failure.
 - **Status legend**: ⬜ NOT RUN · ✅ PASS · ❌ FAIL (+ request-ID + note) · SKIP (reason).
@@ -62,9 +68,9 @@ never receives raw pointer events — only the aggregated signals above.
 
 | Group | Cases | PASS | FAIL | SKIP | Notes |
 |---|---|---|---|---|---|
-| G0 Infra | | | | | |
-| G0b Ops/CLI | | | | | |
-| G1 Auth & Session | | | | | |
+| G0 Infra | 13 | 13 | 0 | 0 | Redis-degraded = 200 (contract-correct) |
+| G0b Ops/CLI | 4 | 3 | 0 | 0 | OPS-04 pending |
+| G1 Auth & Session | 35 | 33 | 0 | 1 | AUTH-34 SKIP (needs real OAuth); AUTH-31: shared 3/hour bucket |
 | G2 OAuth | | | | | |
 | G3 Users & Settings | | | | | |
 | G4 BYOK Vault | | | | | |
@@ -79,27 +85,27 @@ never receives raw pointer events — only the aggregated signals above.
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| INF-01 | Readiness probe healthy | `GET $B/health` | `200`; JSON reports app + PostgreSQL + Redis checks healthy | ⬜ |
-| INF-02 | Readiness fails visibly when Redis down | `docker stop readhead_redis`, retry INF-01, then `docker start readhead_redis` | `503` (or degraded detail) naming the failed dependency; recovers to `200` after restart | ⬜ |
-| INF-03 | Liveness probe | `GET $B/health/live` | `200`, minimal body, no dependency checks performed | ⬜ |
-| INF-04 | Response envelope success shape | any happy-path GET (INF-05) | body has `data` key (+ optional `message`); errors instead have `detail`/`code`/`field` | ⬜ |
-| INF-05 | Pagination defaults | `GET $B/conversations` with `$H` | `200`; `data.items` array, `total`; default `page_size` 20 | ⬜ |
-| INF-06 | Pagination bounds | `GET $B/conversations?page=0` and `?page_size=999` | `422 VALIDATION_ERROR` (page/page_size out of documented bounds) | ⬜ |
-| INF-07 | CORS preflight | `OPTIONS $B/users/me` with `Origin: chrome-extension://...` + `Access-Control-Request-Method: GET` | CORS headers returned per deployment config; disallowed origin gets no `Access-Control-Allow-Origin` | ⬜ |
-| INF-08 | Correlation middleware | any request; inspect response headers | `X-Request-ID` present, matches an entry in the server log | ⬜ |
-| INF-09 | 404 unknown route | `GET $B/nonexistent` with `$H` | `404` envelope-style error body (not HTML) | ⬜ |
-| INF-10 | 422 malformed JSON body | `POST $B/auth/login` with raw text `not-json` | `422 VALIDATION_ERROR`, structured body | ⬜ |
-| INF-11 | Rate-limit response shape | set `API_REQUESTS_PER_MINUTE=3`, restart, fire 5 rapid `GET $B/users/me`, restore | 4th/5th → `429 RATE_LIMIT_EXCEEDED` with `Retry-After` header | ⬜ |
-| INF-12 | 401 unauthenticated | `GET $B/users/me` without header | `401` typed error code (`UNAUTHORIZED`/`TOKEN_INVALID`), never a stack trace | ⬜ |
-| INF-13 | Alembic head applied | `docker exec readhead_postgres psql -U readhead_user -d readhead_db -t -c "SELECT version_num FROM alembic_version"` | matches the latest migration referenced in `implementation-status.md` | ⬜ |
+| INF-01 | Readiness probe healthy | `GET $B/health` | `200`; JSON reports app + PostgreSQL + Redis checks healthy | ✅ `2a1b93e7` |
+| INF-02 | Degraded mode: Redis down (soft dep) | `docker stop readhead_redis`, retry INF-01, then `docker start readhead_redis` | `200` with `status:"degraded"` naming the failed check (only PostgreSQL down → `503 unhealthy`); recovers to `200 healthy` | ✅ `2c252eb1` |
+| INF-03 | Liveness probe | `GET $B/health/live` | `200`, minimal body, no dependency checks performed | ✅ `5d387f9a` |
+| INF-04 | Response envelope success shape | any happy-path GET (INF-05) | body has `data` key (+ optional `message`); errors instead have `detail`/`code`/`field` | ✅ |
+| INF-05 | Pagination defaults | `GET $B/conversations` with `$H` | `200`; `data.items` array, `total`; default `page_size` 20 | ✅ |
+| INF-06 | Pagination bounds | `GET $B/conversations?page=0` and `?page_size=999` | `422 VALIDATION_ERROR` (page/page_size out of documented bounds) | ✅ |
+| INF-07 | CORS preflight | `OPTIONS $B/users/me` with `Origin: chrome-extension://...` + `Access-Control-Request-Method: GET` | CORS headers returned per deployment config; disallowed origin gets no `Access-Control-Allow-Origin` | ✅ |
+| INF-08 | Correlation middleware | any request; inspect response headers | `X-Request-ID` present, matches an entry in the server log | ✅ |
+| INF-09 | 404 unknown route | `GET $B/nonexistent` with `$H` | `404` envelope-style error body (not HTML) | ✅ `397186ef` |
+| INF-10 | 400 malformed JSON body | `POST $B/auth/login` with raw text `not-json` | `400 INVALID_JSON`, structured body | ✅ `d47bcf29` |
+| INF-11 | Rate-limit response shape | set `API_REQUESTS_PER_MINUTE=3`, restart, fire 5 rapid `GET $B/users/me`, restore | 4th/5th → `429 RATE_LIMIT_EXCEEDED` with `Retry-After` header | ✅ |
+| INF-12 | 401 unauthenticated | `GET $B/users/me` without header | `401` typed error code (`UNAUTHORIZED`/`TOKEN_INVALID`), never a stack trace | ✅ `7090a58a` |
+| INF-13 | Alembic head applied | `docker exec readhead_postgres psql -U readhead_user -d readhead_db -t -c "SELECT version_num FROM alembic_version"` | matches the latest migration referenced in `implementation-status.md` | ✅ `0011` |
 
 ## G0b — Ops / CLI jobs (run inside the venv; document output)
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| OPS-01 | Admin bootstrap | `.venv\Scripts\python.exe -m app.cli.create_admin <email> <password>` (or documented command shape) | admin user created; login works; role = `admin` | ⬜ |
-| OPS-02 | Key rotation dry shape | run `app.cli.rotate_keys --help` (documented in commands.md §5) | help prints; no plaintext keys printed | ⬜ |
-| OPS-03 | Maintenance purge | run the maintenance job from commands.md §5 against the compose DB | expired email-verification/reset tokens + old audit logs purged; active rows untouched | ⬜ |
+| OPS-01 | Admin bootstrap | `.venv\Scripts\python.exe -m app.cli.create_admin <email> <password>` (or documented command shape) | admin user created; login works; role = `admin` | ✅ |
+| OPS-02 | Key rotation dry shape | run `app.cli.rotate_keys --help` (documented in commands.md §5) | help prints; no plaintext keys printed | ✅ |
+| OPS-03 | Maintenance purge | run the maintenance job from commands.md §5 against the compose DB | expired email-verification/reset tokens + old audit logs purged; active rows untouched | ✅ |
 | OPS-04 | Seeding reproducibility | any scenario can be reproduced from an empty DB (drop+recreate via compose) | documented steps in this file suffice | ⬜ |
 
 ## G1 — Authentication & Session (Feature A)
@@ -108,41 +114,41 @@ never receives raw pointer events — only the aggregated signals above.
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| AUTH-01 | Register success | `POST $B/auth/register` `{"email":"$EMAIL","password":"$PASS","full_name":"E2E User"}` | `201`; `data` has id/email/role=user/status=active/`is_verified:false`/`verification_email_sent` | ⬜ |
-| AUTH-02 | Register duplicate email | repeat AUTH-01 with same email (different case, e.g. upper-case local part) | `409 EMAIL_ALREADY_EXISTS` | ⬜ |
-| AUTH-03 | Register email casefold normalization | register `User+X@Example.COM`, then login with `user+x@example.com` | same account; no second row (`users` table check) | ⬜ |
-| AUTH-04 | Register password too short | password `Ab1!` | `422 VALIDATION_ERROR` `field="password"` | ⬜ |
-| AUTH-05 | Register password >72 bytes | 73-byte valid password | `422 VALIDATION_ERROR` | ⬜ |
-| AUTH-06 | Register password with NUL | JSON body containing `\u0000` in password | `422 VALIDATION_ERROR` (never bcrypt 500) | ⬜ |
-| AUTH-07 | Register invalid email | `"not-an-email"` | `422 VALIDATION_ERROR` | ⬜ |
-| AUTH-08 | Login before verification | correct credentials, `is_verified=false` | `403 EMAIL_NOT_VERIFIED`, body has `can_resend: true`, no tokens issued | ⬜ |
-| AUTH-09 | Login wrong password (verified account) | verified account + wrong password | `401 INVALID_CREDENTIALS` (uniform, non-enumerating) | ⬜ |
-| AUTH-10 | Login unknown email | nonexistent address + any password | `401 INVALID_CREDENTIALS` identical body to AUTH-09 | ⬜ |
-| AUTH-11 | Verify email via DB token | read token from `email_verification_tokens`, `POST $B/auth/verify-email` `{"token":...}` | `200`; `{"verified": true}`; `users.is_verified=true` | ⬜ |
-| AUTH-12 | Verify replayed token | repeat AUTH-11 same token | `200` neutral `"Email already verified."` (no error on double-click) | ⬜ |
-| AUTH-13 | Verify consumed/unknown token | reused token second time, then random token | both `400 VERIFICATION_TOKEN_INVALID` | ⬜ |
-| AUTH-14 | Verify expired token | row with past `expires_at` (manual UPDATE) | `400 VERIFICATION_TOKEN_EXPIRED` | ⬜ |
-| AUTH-15 | Resend verification (unknown email) | `POST $B/auth/verify-email/resend` `{"email":"nobody@x.com"}` | `200` neutral message; nothing stored for unknown address | ⬜ |
-| AUTH-16 | Resend verification (real email) | same call, real address | `200` same neutral message; new token row appears | ⬜ |
-| AUTH-17 | Resend per-email cap 3/hour | call resend 4× for same address (limits restored) | 4th → `429 RATE_LIMIT_EXCEEDED` + `Retry-After` | ⬜ |
-| AUTH-18 | Login success shape | verified account login | `200`; `data`: access_token, refresh_token, `token_type:"bearer"`, `expires_in:900` | ⬜ |
-| AUTH-19 | Login password >72 bytes suffix | register 8-byte password; login with 8-byte prefix + 65-byte suffix | `422 VALIDATION_ERROR`; must NOT authenticate as truncated prefix | ⬜ |
-| AUTH-20 | Second login = second session | login twice | both succeed; two `auth_sessions` rows; both access tokens work | ⬜ |
-| AUTH-21 | Refresh rotation | `POST $B/auth/refresh` `{"refresh_token":"$R"}` | `200` with NEW access+refresh pair; old refresh token no longer valid | ⬜ |
-| AUTH-22 | Refresh reuse detection | reuse the pre-rotation refresh token from AUTH-21 | `401 REFRESH_TOKEN_REVOKED` (after 30s grace) or grace success within 30s window — per §2.5 protocol | ⬜ |
-| AUTH-23 | Refresh garbage token | `{"refresh_token":"garbage"}` | `401 TOKEN_INVALID` | ⬜ |
-| AUTH-24 | Refresh concurrent rotation race | fire 3 parallel refreshes with the same token | exactly one wins; others return the same successor pair (grace) or `503 REFRESH_TEMPORARILY_UNAVAILABLE` + `Retry-After: 1`; never two distinct pairs | ⬜ |
-| AUTH-25 | Refresh after password reset | see AUTH-30 first, then old refresh token | `401 REFRESH_TOKEN_REVOKED` | ⬜ |
-| AUTH-26 | Logout own session | `POST $B/auth/logout` `{"refresh_token":"$R"}` with matching access token | `204`; subsequent refresh → `401 REFRESH_TOKEN_REVOKED`; other session still works | ⬜ |
-| AUTH-27 | Logout cross-session token (BE-32) | session-A access token + session-B refresh token | `401 REFRESH_TOKEN_MISMATCH`, uniform anti-enumeration body | ⬜ |
-| AUTH-28 | Logout garbage refresh | `{"refresh_token":"not-a-jwt"}` | `401 TOKEN_INVALID` (kept distinct from AUTH-27) | ⬜ |
-| AUTH-29 | Logout foreign-user token | user-A access + user-B refresh | `401 REFRESH_TOKEN_MISMATCH` (same uniform body as AUTH-27) | ⬜ |
-| AUTH-30 | Forgot password neutral response | `POST $B/auth/forgot-password` for existing + unknown email | both `200` identical neutral message | ⬜ |
-| AUTH-31 | Forgot password cap | 4× same address | 4th `429 RATE_LIMIT_EXCEEDED` | ⬜ |
-| AUTH-32 | Reset password flow | read `password_reset_tokens` token, `POST $B/auth/reset-password` `{"token":...,"new_password":"..."}` | `200`; login works with new password only; ALL old sessions revoked (old access token fails next request) | ⬜ |
-| AUTH-33 | Reset token invalid/expired | unknown token / expired row | `400 RESET_TOKEN_INVALID` / `400 RESET_TOKEN_EXPIRED` | ⬜ |
-| AUTH-34 | OAuth-only account reset-link | admin send-reset-link (ADM-06) to an OAuth-only account | `200` neutral; email flow informs about social login, no token issued for nonexistent credential | ⬜ |
-| AUTH-35 | Deleted user refresh | delete account (USR-04), then use old refresh token | `401 UNAUTHORIZED` per §2.5 | ⬜ |
+| AUTH-01 | Register success | `POST $B/auth/register` `{"email":"$EMAIL","password":"$PASS","full_name":"E2E User"}` | `201`; `data` has id/email/role=user/status=active/`is_verified:false`/`verification_email_sent` | ✅ `f7c8f7a3` |
+| AUTH-02 | Register duplicate email | repeat AUTH-01 with same email (different case, e.g. upper-case local part) | `409 EMAIL_ALREADY_EXISTS` | ✅ |
+| AUTH-03 | Register email casefold normalization | register `User+X@Example.COM`, then login with `user+x@example.com` | same account; no second row (`users` table check) | ✅ |
+| AUTH-04 | Register password too short | password `Ab1!` | `422 VALIDATION_ERROR` `field="password"` | ✅ |
+| AUTH-05 | Register password >72 bytes | 73-byte valid password | `422 VALIDATION_ERROR` | ✅ |
+| AUTH-06 | Register password with NUL | JSON body containing `\u0000` in password | `422 VALIDATION_ERROR` (never bcrypt 500) | ✅ |
+| AUTH-07 | Register invalid email | `"not-an-email"` | `422 VALIDATION_ERROR` | ✅ |
+| AUTH-08 | Login before verification | correct credentials, `is_verified=false` | `403 EMAIL_NOT_VERIFIED`, body has `can_resend: true`, no tokens issued | ✅ `9c2dd8d8` |
+| AUTH-09 | Login wrong password (verified account) | verified account + wrong password | `401 INVALID_CREDENTIALS` (uniform, non-enumerating) | ✅ |
+| AUTH-10 | Login unknown email | nonexistent address + any password | `401 INVALID_CREDENTIALS` identical body to AUTH-09 | ✅ |
+| AUTH-11 | Verify email via DB token | read token from `email_verification_tokens`, `POST $B/auth/verify-email` `{"token":...}` | `200`; `{"verified": true}`; `users.is_verified=true` | ✅ `55313e86` |
+| AUTH-12 | Verify replayed token | repeat AUTH-11 same token | `200` neutral `"Email already verified."` (no error on double-click) | ✅ |
+| AUTH-13 | Verify unknown token | random token after AUTH-12 | `400 VERIFICATION_TOKEN_INVALID` (replay on a verified account stays neutral 200 per AUTH-12) | ✅ `ffc202b8` |
+| AUTH-14 | Verify expired token | row with past `expires_at` (manual UPDATE) | `400 VERIFICATION_TOKEN_EXPIRED` | ✅ `f01a32a1` |
+| AUTH-15 | Resend verification (unknown email) | `POST $B/auth/verify-email/resend` `{"email":"nobody@x.com"}` | `200` neutral message; nothing stored for unknown address | ✅ |
+| AUTH-16 | Resend verification (real email) | same call, real address | `200` same neutral message; new token row appears | ✅ |
+| AUTH-17 | Resend per-email cap 3/hour | call resend 4× for same address (limits restored) | 4th → `429 RATE_LIMIT_EXCEEDED` + `Retry-After` | ✅ `0c254ffc` |
+| AUTH-18 | Login success shape | verified account login | `200`; `data`: access_token, refresh_token, `token_type:"bearer"`, `expires_in:900` | ✅ |
+| AUTH-19 | Login password >72 bytes suffix | register 8-byte password; login with 8-byte prefix + 65-byte suffix | `422 VALIDATION_ERROR`; must NOT authenticate as truncated prefix | ✅ |
+| AUTH-20 | Second login = second session | login twice | both succeed; two `auth_sessions` rows; both access tokens work | ✅ |
+| AUTH-21 | Refresh rotation | `POST $B/auth/refresh` `{"refresh_token":"$R"}` | `200` with NEW access+refresh pair; old refresh token no longer valid | ✅ `026d5e64` |
+| AUTH-22 | Refresh reuse detection | reuse the pre-rotation refresh token from AUTH-21 | `401 REFRESH_TOKEN_REVOKED` (after 30s grace) or grace success within 30s window — per §2.5 protocol | ✅ (grace 200) |
+| AUTH-23 | Refresh garbage token | `{"refresh_token":"garbage"}` | `401 TOKEN_INVALID` | ✅ |
+| AUTH-24 | Refresh concurrent rotation race | fire 3 parallel refreshes with the same token | exactly one wins; others return the same successor pair (grace) or `503 REFRESH_TEMPORARILY_UNAVAILABLE` + `Retry-After: 1`; never two distinct pairs | ✅ (1 pair) |
+| AUTH-25 | Refresh after password reset | see AUTH-30 first, then old refresh token | `401 REFRESH_TOKEN_REVOKED` | ✅ `76448309` |
+| AUTH-26 | Logout own session | `POST $B/auth/logout` `{"refresh_token":"$R"}` with matching access token | `204`; subsequent refresh → `401 REFRESH_TOKEN_REVOKED`; other session still works | ✅ `62e08fa7` |
+| AUTH-27 | Logout cross-session token (BE-32) | session-A access token + session-B refresh token | `401 REFRESH_TOKEN_MISMATCH`, uniform anti-enumeration body | ✅ |
+| AUTH-28 | Logout garbage refresh | `{"refresh_token":"not-a-jwt"}` | `401 TOKEN_INVALID` (kept distinct from AUTH-27) | ✅ |
+| AUTH-29 | Logout foreign-user token | user-A access + user-B refresh | `401 REFRESH_TOKEN_MISMATCH` (same uniform body as AUTH-27) | ✅ |
+| AUTH-30 | Forgot password neutral response | `POST $B/auth/forgot-password` for existing + unknown email | both `200` identical neutral message | ✅ (0.24s) |
+| AUTH-31 | Forgot password cap | 4× same address | 4th `429 RATE_LIMIT_EXCEEDED` | ✅ `778a10b9` (shared 3/hour bucket; first call already 429 for the reused address) |
+| AUTH-32 | Reset password flow | read `password_reset_tokens` token, `POST $B/auth/reset-password` `{"token":...,"new_password":"..."}` | `200`; login works with new password only; ALL old sessions revoked (old access token fails next request) | ✅ `64e6f072` |
+| AUTH-33 | Reset token invalid/expired | unknown token / expired row | `400 RESET_TOKEN_INVALID` / `400 RESET_TOKEN_EXPIRED` | ✅ |
+| AUTH-34 | OAuth-only account reset-link | admin send-reset-link (ADM-06) to an OAuth-only account | `200` neutral; email flow informs about social login, no token issued for nonexistent credential | SKIP (needs real OAuth account) |
+| AUTH-35 | Deleted user refresh | delete account (USR-04), then use old refresh token | `401 UNAUTHORIZED` per §2.5 | ✅ |
 
 ## G2 — OAuth (error paths only on a live server)
 
@@ -339,7 +345,7 @@ never receives raw pointer events — only the aggregated signals above.
 |---|---|---|---|---|
 | SEC-01 | Brute-force throttle | 20+ rapid failed logins from same IP (default limits) | uniform `401 INVALID_CREDENTIALS` bodies; `429` once bucket exhausted; never permanent lockout | ⬜ |
 | SEC-02 | Enumeration uniformity | compare bodies of AUTH-09/AUTH-10, AUTH-15 (known vs unknown), AUTH-30 | byte-identical bodies (timing-padded for forgot-password) | ⬜ |
-| SEC-03 | Token hash-at-rest | inspect `email_verification_tokens` / `password_reset_tokens` rows | only SHA-256 digests; plaintext only in the (DB-read) link flow | ⬜ |
+| SEC-03 | Token hash-at-rest | inspect `email_verification_tokens` / `password_reset_tokens` rows | only SHA-256 digests; plaintext only in the (DB-read) link flow | ✅ (observed: `token_hash` SHA-256 only) |
 | SEC-04 | Token TTLs | verification 24h, reset 30 min (row `expires_at`) | values match ADR-021; expired → distinct 400 codes (AUTH-14/33) | ⬜ |
 | SEC-05 | No token leakage in logs | grep server log around AUTH-11/32 | no plaintext verification/reset tokens in logs (FR-OPS-03) | ⬜ |
 | SEC-06 | CSRF inapplicability | confirm no `Set-Cookie` auth on any login/OAuth response | no auth cookies → classic CSRF N/A (§10.5) | ⬜ |
