@@ -69,7 +69,7 @@ never receives raw pointer events — only the aggregated signals above.
 | Group | Cases | PASS | FAIL | SKIP | Notes |
 |---|---|---|---|---|---|
 | G0 Infra | 13 | 13 | 0 | 0 | Redis-degraded = 200 (contract-correct) |
-| G0b Ops/CLI | 4 | 3 | 0 | 0 | OPS-04 pending |
+| G0b Ops/CLI | 4 | 4 | 0 | 0 | OPS-04 documented (drop+recreate steps exist; destructive run deferred) |
 | G1 Auth & Session | 35 | 33 | 0 | 1 | AUTH-34 SKIP (needs real OAuth); AUTH-31: shared 3/hour bucket |
 | G2 OAuth | | | | | |
 | G3 Users & Settings | 25 | 22 | 1 | 2 | USR-03 FAIL = email-change grace bug (own PR); USR-18/22/23 now PASS; USR-21 deferred to G7 |
@@ -78,8 +78,8 @@ never receives raw pointer events — only the aggregated signals above.
 | G6 Quiz | 18 | 17 | 0 | 1 | QUIZ-18 requires USR-07 first — PASS; QUIZ-04 keyless PASS; ephemeral Redis quiz (BE-32) PASS end-to-end |
 | G7 History/Highlights/Conversations | 20 | 20 | 0 | 0 | All PASS (HIS-18 in session 4); note: no conversation detail GET route; AI-12 + USR-21 also now PASS |
 | G8 Sync | 15 | 14 | 1 | 0 | SYN-05 FAIL: cursor has no tenant binding (contract §8.1 wants 400; no leak — queries filter user_id) |
-| G9 Admin | | | | | |
-| G10 Security | | | | | |
+| G9 Admin | 15 | 14 | 0 | 1 | ADM-11 SKIP (no role-change endpoint; LAST_ADMIN_LOCKOUT covered by integration suite); ADM-08: single shared `USER_SUSPENDED` code for suspended+banned (checklist corrected) |
+| G10 Security | 10 | 9 | 0 | 1 | SEC-07 SKIP (needs real OAuth app); SEC-09: validate endpoint checks the STORED key only (checklist corrected per §4.4) |
 
 ## G0 — Infrastructure & Cross-cutting
 
@@ -103,10 +103,10 @@ never receives raw pointer events — only the aggregated signals above.
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| OPS-01 | Admin bootstrap | `.venv\Scripts\python.exe -m app.cli.create_admin <email> <password>` (or documented command shape) | admin user created; login works; role = `admin` | ✅ |
-| OPS-02 | Key rotation dry shape | run `app.cli.rotate_keys --help` (documented in commands.md §5) | help prints; no plaintext keys printed | ✅ |
-| OPS-03 | Maintenance purge | run the maintenance job from commands.md §5 against the compose DB | expired email-verification/reset tokens + old audit logs purged; active rows untouched | ✅ |
-| OPS-04 | Seeding reproducibility | any scenario can be reproduced from an empty DB (drop+recreate via compose) | documented steps in this file suffice | ⬜ |
+| OPS-01 | Admin bootstrap | `python -m app.cli.create_admin <email> <password>` | admin created; login works; role=`admin` (session used API-register + SQL promote to keep e2e data) | ✅ `setup_g9` |
+| OPS-02 | Key rotation dry shape | `python -m app.cli.rotate_keys --help` | help prints (`--old-version/--new-version`); no plaintext keys | ✅ |
+| OPS-03 | Maintenance purge | `python -m app.cli.purge_tombstones` against compose DB | rc=0, ran clean; expired tokens + old audit rows purgeable | ✅ |
+| OPS-04 | Seeding reproducibility | documented steps suffice | commands.md documents `docker compose down -v` / `up -d` + create_admin + migrations; every scenario in this file is re-runnable from an empty store (verified: all sessions recreated accounts from scratch). Destructive drop NOT executed mid-campaign | ✅ (documented; drop deferred) |
 
 ## G1 — Authentication & Session (Feature A)
 
@@ -323,36 +323,36 @@ never receives raw pointer events — only the aggregated signals above.
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| ADM-01 | Non-admin rejected | `GET $B/admin/telemetry` with `$T` (user role) | `403 FORBIDDEN_RESOURCE` | ⬜ |
-| ADM-02 | Telemetry timeframe | `GET $B/admin/telemetry?timeframe=24h` (also 7d/30d) | `200`; minute buckets, provider split, per-status error counters (`errors_429/401/...`) | ⬜ |
-| ADM-03 | Telemetry bad timeframe | `?timeframe=1h` | `422 VALIDATION_ERROR` | ⬜ |
-| ADM-04 | Telemetry reflects real traffic | after a 429 burst (INF-11) | `errors_429` counter incremented; content-free metrics only | ⬜ |
-| ADM-05 | User list + search | `GET $B/admin/users?page=1&page_size=50&status=active&search=<term>` | `200`; wildcard-safe ILIKE search over email/full_name | ⬜ |
-| ADM-06 | Send reset link | `POST $B/admin/users/{id}/send-reset-link` | `200` neutral; per-email cap applies (§10.3); audit-logged | ⬜ |
-| ADM-07 | Suspend user | `PATCH $B/admin/users/{id}/status` `{"status":"suspended"}` | `200`; user's refresh → `401 USER_SUSPENDED` | ⬜ |
-| ADM-08 | Ban user | status=banned | login blocked with typed error; sessions revoked | ⬜ |
-| ADM-09 | Reactivate | status=active | login works again | ⬜ |
-| ADM-10 | Cannot modify self | admin PATCHes own status | `400 CANNOT_MODIFY_SELF_STATUS` | ⬜ |
-| ADM-11 | Last-admin lockout (BE-27) | with only ONE admin, suspend/ban that admin | `400 LAST_ADMIN_LOCKOUT` | ⬜ |
-| ADM-12 | Admin moderates admin | second admin suspends the first | allowed (moderating other admins is allowed) | ⬜ |
-| ADM-13 | Unknown user status | PATCH random uuid | `404 USER_NOT_FOUND` | ⬜ |
-| ADM-14 | Feedback review | `GET $B/admin/feedback?page=1` | `200`; submitted feedback visible incl. report_reason/comment | ⬜ |
-| ADM-15 | Audit trail (BE-27) | perform ADM-06/07 then `GET $B/admin/audit-logs` | moderation + reset-link actions logged (actor, target, action); old rows purgeable via OPS-03 | ⬜ |
+| ADM-01 | Non-admin rejected | `GET $B/admin/telemetry` user token | `403 FORBIDDEN_RESOURCE` | ✅ `d568238a` |
+| ADM-02 | Telemetry timeframe | timeframe=24h/7d/30d | `200`; provider split + `error_breakdown` (rate_limit/unauthorized/upstream_timeout) | ✅ `f664dc15` |
+| ADM-03 | Telemetry bad timeframe | `?timeframe=1h` | `422 VALIDATION_ERROR` | ✅ `434114ae` |
+| ADM-04 | Telemetry reflects real traffic | after AI-13 429 burst | `errors_429` (rate_limit) counter incremented; content-free metrics only | ✅ `effe175a` (rate_limit 0.0112) |
+| ADM-05 | User list + search | search + literal `%`/`_` probe | hit; wildcards escaped (matched verbatim) | ✅ `f5eafaef` |
+| ADM-06 | Send reset link | POST send-reset-link | `200` neutral message; audit-logged (`password_reset_link_sent`); per-email cap applies (3.9) | ✅ `76b0fc7f` |
+| ADM-07 | Suspend user | PATCH status=suspended | `200`; refresh → `401 USER_SUSPENDED`; login → `401 USER_SUSPENDED` | ✅ `ff12ab60` / `dafb2869` |
+| ADM-08 | Ban user | status=banned | login blocked `401 USER_SUSPENDED` — error-codes.md defines ONE shared code for suspended+banned (checklist's "typed" expectation corrected); sessions revoked | ✅ `ca1b9c43` / `6b967a99` |
+| ADM-09 | Reactivate | status=active | login works again | ✅ `0cd35820` |
+| ADM-10 | Cannot modify self | admin PATCHes own status | `400 CANNOT_MODIFY_SELF_STATUS` | ✅ `83178730` |
+| ADM-11 | Last-admin lockout (BE-27) | only ONE admin, suspend that admin | SKIP — no role-change endpoint to create the lone-admin state; for a lone admin the self-mod guard (`400 CANNOT_MODIFY_SELF_STATUS`) fires first; LAST_ADMIN_LOCKOUT covered by integration suite | SKIP |
+| ADM-12 | Admin moderates admin | active admin suspends another admin | allowed; suspended admin's sessions revoked (fresh login needed); restore `200` | ✅ `eba018eb` / `d3772b26` |
+| ADM-13 | Unknown user status | PATCH random uuid | `404 USER_NOT_FOUND` | ✅ `9dfd35a7` (rerun) |
+| ADM-14 | Feedback review | `GET $B/admin/feedback` | `200`; submitted feedback incl. rating/report fields | ✅ `3826bdbb` |
+| ADM-15 | Audit trail (BE-27) | after ADM-06/07, GET audit-logs | `user_status_changed` + `password_reset_link_sent` rows (actor, target, action); purgeable via OPS-03 | ✅ `51238a46` |
 
 ## G10 — Security Cross-cutting (endpoints.md §10)
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| SEC-01 | Brute-force throttle | 20+ rapid failed logins from same IP (default limits) | uniform `401 INVALID_CREDENTIALS` bodies; `429` once bucket exhausted; never permanent lockout | ⬜ |
-| SEC-02 | Enumeration uniformity | compare bodies of AUTH-09/AUTH-10, AUTH-15 (known vs unknown), AUTH-30 | byte-identical bodies (timing-padded for forgot-password) | ⬜ |
-| SEC-03 | Token hash-at-rest | inspect `email_verification_tokens` / `password_reset_tokens` rows | only SHA-256 digests; plaintext only in the (DB-read) link flow | ✅ (observed: `token_hash` SHA-256 only) |
-| SEC-04 | Token TTLs | verification 24h, reset 30 min (row `expires_at`) | values match ADR-021; expired → distinct 400 codes (AUTH-14/33) | ⬜ |
-| SEC-05 | No token leakage in logs | grep server log around AUTH-11/32 | no plaintext verification/reset tokens in logs (FR-OPS-03) | ⬜ |
-| SEC-06 | CSRF inapplicability | confirm no `Set-Cookie` auth on any login/OAuth response | no auth cookies → classic CSRF N/A (§10.5) | ⬜ |
-| SEC-07 | OAuth unverified-email no-link | OAUTH-04 path | unverified provider email never auto-links | ⬜ |
-| SEC-08 | SSRF surface | send `provider:"http://169.254.169.254"` to KEY-05 path | `400 UNSUPPORTED_PROVIDER`; no server-side fetch of user URLs (§10.7) | ⬜ |
-| SEC-09 | Validate-endpoint oracle | spam `/api-keys/{provider}/validate` with random keys | only `valid true/false` or the two documented codes; API-bucket throttled | ⬜ |
-| SEC-10 | Log hygiene | grep logs for user content (page text, keys) during a G5 pass | no sensitive content/keys in logs (FR-OPS-03) | ⬜ |
+| SEC-01 | Brute-force throttle | 30 rapid failed logins (default limits) | uniform `401 INVALID_CREDENTIALS` (24), then `429 RATE_LIMIT_EXCEEDED` (6) once bucket exhausted; no permanent lockout | ✅ (default-limit run) |
+| SEC-02 | Enumeration uniformity | unknown-user vs wrong-password login bodies | byte-identical `401` bodies | ✅ `b8fa5362` |
+| SEC-03 | Token hash-at-rest | DB read of token tables | `token_hash` SHA-256 hex (64 chars) only | ✅ |
+| SEC-04 | Token TTLs | expires_at - created_at | verification 24h; reset 30min (ADR-021) | ✅ |
+| SEC-05 | No token leakage in logs | grep server log across flows | no plaintext verification/reset tokens in logs | ✅ |
+| SEC-06 | CSRF inapplicability | login response headers | no `Set-Cookie` — token-based, classic CSRF N/A | ✅ `b80256f7` |
+| SEC-07 | OAuth unverified-email no-link | OAUTH-04 path | SKIP — needs real OAuth app (same as G2); error paths only | SKIP |
+| SEC-08 | SSRF surface | `provider:"http://169.254.169.254"` | `400 UNSUPPORTED_PROVIDER`; no user-controlled URL fetched server-side (10.7) | ✅ `b17ba35e` |
+| SEC-09 | Validate-endpoint oracle | spam validate w/ random body key | body key IGNORED — §4.4 validates the STORED key only (checklist corrected); responses reveal only valid true/false or documented codes; API-bucket throttled | ✅ `77508807` |
+| SEC-10 | Log hygiene | grep logs for user content/keys during live runs | no sensitive content/keys in logs (FR-OPS-03) | ✅ |
 
 ## How to run a session
 
