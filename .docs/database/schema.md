@@ -170,12 +170,12 @@ Stores generated quizzes, user responses, and score history. Serves the quiz-his
 | `id` | `UUID` | NO | `gen_random_uuid()` | Primary Key |
 | `user_id` | `UUID` | NO | — | FK -> `users.id` (ON DELETE CASCADE) |
 | `page_url` | `TEXT` | NO | — | URL quiz was based on |
-| `page_title` | `VARCHAR(500)` | YES | NULL | Title of the page the quiz was based on (denormalized for history display; NULL for legacy rows) (planned — BE-22; migration `0007` not yet implemented) |
+| `page_title` | `VARCHAR(500)` | YES | NULL | Title of the page the quiz was based on (denormalized for history display; NULL for legacy rows) (Live since BE-22; migration `0008`) |
 | `questions_payload`| `JSONB` | NO | — | List of question objects, options, correct index. `total_questions` is derived from this JSONB array length — no dedicated column |
 | `user_answers` | `JSONB` | YES | NULL | User's submitted option indices |
 | `score` | `INTEGER` | YES | NULL | Points scored (e.g. 4/5) |
 | `created_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Quiz generation timestamp |
-| `submitted_at` | `TIMESTAMPTZ` | YES | NULL | Grading/submission timestamp; NULL for generated-but-unsubmitted quizzes (`is_submitted: false` in history responses) (planned — BE-22; migration `0007` not yet implemented) |
+| `submitted_at` | `TIMESTAMPTZ` | YES | NULL | Grading/submission timestamp; NULL for generated-but-unsubmitted quizzes (`is_submitted: false` in history responses) (Live since BE-22; migration `0008`) |
 
 ### 2.11 `ai_feedback` (BR-15 — Evaluation & User Feedback)
 User ratings and error reports on AI responses.
@@ -208,7 +208,7 @@ One login/OAuth session owns an entire refresh-token chain. It is distinct from 
 
 All authenticated requests validate session ownership, expiry and revocation in PostgreSQL. Grace-cache lookup is never a replacement for this check. See `.docs/technical/auth-flow.md` for locking, cleanup and temporary refresh failure behavior.
 
-### 2.13 `email_verification_tokens` (Feature A — Mandatory Email Verification; planned — BE-19, migration `0005` not yet implemented)
+### 2.13 `email_verification_tokens` (Feature A — Mandatory Email Verification; Live since BE-19, migration `0005`)
 Single-use hashed tokens sent via Resend to verify a user's email address before login is permitted. The plaintext token exists only inside the emailed link: the database stores exclusively its SHA-256 hex digest. Tokens are generated with 256-bit URL-safe entropy (`secrets.token_urlsafe(32)`).
 | Column | Type | Nullable | Default | Description |
 |---|---|---|---|---|
@@ -220,7 +220,7 @@ Single-use hashed tokens sent via Resend to verify a user's email address before
 | `created_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Token issuance timestamp |
 *(Unique `token_hash`; indexes on `(user_id)` and `(token_hash)`. Verification compares hashes with `secrets.compare_digest`. Stale/expired rows may be purged by a maintenance job — note: **no such maintenance job exists in the code yet** (only manual CLI cleanup; the ADR-020 cleanup job is deferred); deletion does not affect verified users.)*
 
-### 2.14 `password_reset_tokens` (Feature A — Password Reset; planned — BE-19, migration `0005` not yet implemented)
+### 2.14 `password_reset_tokens` (Feature A — Password Reset; Live since BE-19, migration `0005`)
 Single-use hashed tokens sent via Resend to reset a forgotten password. Same hash-at-rest discipline as `email_verification_tokens`: the plaintext token lives only in the email link, the database stores only the SHA-256 hex digest of a 256-bit URL-safe random value.
 | Column | Type | Nullable | Default | Description |
 |---|---|---|---|---|
@@ -272,7 +272,7 @@ Synchronized creates/updates, soft deletes, message appends and history clearanc
 | `idx_user_api_keys_active` | `user_api_keys` | `(user_id, provider, is_active)` | Sub-millisecond active BYOK key lookup during AI stream dispatch |
 | `idx_reading_history_user_visited`| `reading_history` | `(user_id, visited_at)` | History pagination and recent reading lookups |
 | `idx_quiz_records_user_created` | `quiz_records` | `(user_id, created_at)` | Quiz history pagination and UTC date-range filtering (`GET /quiz`, `GET /quiz/stats`) |
-| `idx_quiz_records_user_score` | `quiz_records` | `(user_id, score)` | Submitted-quiz aggregates for `GET /quiz/stats` (attempts/avg-score per day and overall) (planned — BE-22; migration `0007` not yet implemented) |
+| `idx_quiz_records_user_score` | `quiz_records` | `(user_id, score)` | Submitted-quiz aggregates for `GET /quiz/stats` (attempts/avg-score per day and overall) (Live since BE-22; migration `0008`) |
 | `idx_user_settings_blacklisted_domains` | `user_settings` | `(blacklisted_domains)` GIN | High-speed domain-pattern matching for the blacklist policy (migration `0002_domain_blacklist`) |
 | `idx_auth_sessions_user` | `auth_sessions` | `(user_id, revoked_at)` | Session validation and account-wide revocation |
 | `idx_refresh_tokens_session` | `refresh_tokens` | `(session_id)` | Chain revocation and cleanup |

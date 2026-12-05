@@ -202,12 +202,12 @@ erDiagram
 
 ## 2. Foreign Key & Cascade Policies
 - **User Cascade**: When a `user` is deleted, all dependent records (`oauth_accounts`, `auth_sessions`, `refresh_tokens`, `user_api_keys`, `user_settings`, `conversations`, `reading_history`, `highlights`, `quiz_records`, `ai_feedback`, `email_verification_tokens`, `password_reset_tokens`, `usage_daily`) are **CASCADED** (`ON DELETE CASCADE`).
-- **Admin Audit Trail**: `admin_audit_logs.actor_user_id` is **CASCADED** (`ON DELETE CASCADE` — audit rows of a deleted admin actor are removed), while `admin_audit_logs.target_user_id` is **SET NULL** (`ON DELETE SET NULL` — deleting a targeted account preserves the audit row; see schema §2.16; planned — BE-27, migration `0009`).
+- **Admin Audit Trail**: `admin_audit_logs.actor_user_id` is **CASCADED** (`ON DELETE CASCADE` — audit rows of a deleted admin actor are removed), while `admin_audit_logs.target_user_id` is **SET NULL** (`ON DELETE SET NULL` — deleting a targeted account preserves the audit row; see schema §2.16; Live since BE-27, migration `0009`).
 - **Session Cascade**: Physical deletion of an `auth_sessions` row cascades its refresh-token chain. Logout normally revokes the row instead of deleting it. Token `[session_id, user_id]` must reference the matching session owner.
 - **Conversation Cascade**: When a `conversation` is deleted, child `messages` are **CASCADED** (`ON DELETE CASCADE`).
 - **Message Cascade**: When a `message` is deleted, its `ai_feedback` is **CASCADED**.
-- **`reading_history.is_bookmarked` note**: the column is **still present in the current schema** (`app/models/reading_history.py`) but is exposed by no endpoint or sync payload; dropping it is planned — BE-26 (migration `0008`, not yet implemented). Bookmarks are not a backend feature.
-- **Token tables note**: `email_verification_tokens` and `password_reset_tokens` store only SHA-256 hex digests of single-use 256-bit URL-safe tokens (unique `token_hash`, nullable `used_at`); TTLs are `VERIFICATION_TOKEN_TTL_HOURS` = 24h and `PASSWORD_RESET_TOKEN_TTL_MINUTES` = 30 minutes per ADR-021 (planned — BE-19, migration `0005`).
+- **`reading_history.is_bookmarked` note**: the column was **dropped by migration `0010`** — it no longer exists in the schema or in `app/models/reading_history.py`, and it was never exposed by any endpoint or sync payload. Bookmarks are not a backend feature.
+- **Token tables note**: `email_verification_tokens` and `password_reset_tokens` store only SHA-256 hex digests of single-use 256-bit URL-safe tokens (unique `token_hash`, nullable `used_at`); TTLs are `VERIFICATION_TOKEN_TTL_HOURS` = 24h and `PASSWORD_RESET_TOKEN_TTL_MINUTES` = 30 minutes per ADR-021 (Live since BE-19, migration `0005`).
 - **`usage_daily` note**: unique `[user_id, date, provider, model]` with atomic upsert-increment counters (implemented — BE-20, migration `0006`); not part of `/sync`.
 - **Index Recommendations**:
   - `users(email)`: Unique index.

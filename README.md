@@ -41,7 +41,7 @@ A `Dockerfile` is included for the API. Provide environment variables at runtime
 
 ## Implementation and verification
 
-The backend implementation covers BE-01–BE-16 and BE-18. Focused review regressions run with `python -m pytest tests/ -q`; a Redis integration check is opt-in. The full BE-17 integration/error suite and coverage targets remain incomplete. Real provider calls and OAuth require configured accounts and were not exercised.
+The backend implementation covers BE-01–BE-33 (BE-17 automated tests/coverage targets remain explicitly deferred by the user; BE-33 is the performance harness + AI evaluation assets). Focused review regressions run with `python -m pytest tests/ -q`; a Redis integration check is opt-in. Real provider calls and OAuth require configured accounts; see `.docs/development/e2e-scenarios.md` for the manual full-system checklist and `.docs/development/implementation-status.md` for the per-task status.
 
 To run all current automated tests against disposable PostgreSQL/Redis containers:
 

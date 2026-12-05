@@ -151,12 +151,12 @@ Extension Client                                  ReadHead-BE               Rese
 - **Grace semantics**: the OLD email remains the effective login identity until the new address is verified; after verification, the new email replaces it. A stale/abandoned change simply leaves the account unverified on the old identity — login then follows the §2.7 unverified gate, and the user can re-request verification for whichever address is current.
 - Re-sending the change-verification uses the same `POST /auth/verify-email/resend` limits. OAuth identity links are unaffected; account takeover protections (provider-verified linking + owner notification) apply as in §2.2 and the security notes below.
 
-### 2.10 Change Password Flow (planned — BE-29)
+### 2.10 Change Password Flow (Live since BE-29)
 - `PATCH /api/v1/users/me/password` with `{current_password, new_password}`. The current password is verified with the same constant-time discipline as login (bcrypt under a shared comparison policy; unknown users are never distinguishable by timing).
 - On success, the backend **revokes every other `auth_sessions` row of the user with reason `security`** using the §2.5 locking/revocation discipline, while **keeping the current session alive** — the calling device stays signed in and does not need to re-authenticate.
 - OAuth-only accounts (no `hashed_password`) have no password to change: the request returns `400 NO_PASSWORD_SET`. Setting an initial password for an OAuth-only account is out of MVP scope (see project-overview §6); only the admin reset-link path applies.
 - New password must satisfy the registration rule (8–72 bytes, NUL rejected, §2.8).
-- **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password`; no hash change, no revocation), `400 NO_PASSWORD_SET` (OAuth-only), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL). An accepted change writes one `admin_audit_logs` row (`action = "password_changed"`). Full HTTP contract: `.docs/api/endpoints.md` §3.9 (planned — BE-29).
+- **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password`; no hash change, no revocation), `400 NO_PASSWORD_SET` (OAuth-only), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL). An accepted change writes one `admin_audit_logs` row (`action = "password_changed"`). Full HTTP contract: `.docs/api/endpoints.md` §3.9 (Live since BE-29).
 
 ### 2.11 Edge cases (added 2026-11-29)
 Documented client/server behaviors for scenarios outside the happy paths above:

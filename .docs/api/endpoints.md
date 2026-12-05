@@ -48,7 +48,7 @@ Long-running synchronous requests (export §3.7, quiz generate §6.1, bulk delet
 All paginated list endpoints share one convention:
 
 - `page` (default 1, minimum 1) and `page_size` (default **20**, bounded **1–100**); values outside the bound return `422 VALIDATION_ERROR`.
-- **Per-endpoint defaults**: `page_size` defaults to **20** on `GET /conversations` (§7.1), `GET /reading/history` (§7.5) and `GET /reading/highlights` (§7.8); it defaults to **50** on `GET /conversations/{id}/messages` (§7.2), quiz history (§6.3, planned — BE-22) and every admin list (§9.2, §9.4, §9.6). Bounds are the same everywhere (1–100).
+- **Per-endpoint defaults**: `page_size` defaults to **20** on `GET /conversations` (§7.1), `GET /reading/history` (§7.5) and `GET /reading/highlights` (§7.8); it defaults to **50** on `GET /conversations/{id}/messages` (§7.2), quiz history (§6.3, Live since BE-22) and every admin list (§9.2, §9.4, §9.6). Bounds are the same everywhere (1–100).
 - A `page` beyond `total_pages` is **not an error**: the endpoint returns `200 OK` with an empty `items` array and the accurate `total` / `total_pages` counters, so the client can detect the exhausted range without special error handling.
 - Applies to: conversations (§7.1), messages (§7.2), highlights (§7.8), reading history (§7.5), quiz history (§6.3), admin users (§9.2), admin feedback (§9.4) and admin audit-logs (§9.6).
 
@@ -755,7 +755,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - **Cap accounting**: the daily cap is consumed only when a suggestion actually completes with the `insight` field attached — upstream errors and plain (unenriched) hints never spend cap quota. Cap and dismissal are checked before the provider dispatch; both are Redis-only and silently skipped in degraded mode.
 - **Blacklisted domain**: a `page_url` whose host matches the user's domain blacklist returns `400 DOMAIN_BLOCKED_BY_PRIVACY` before any LLM dispatch — the same non-bypassable domain-level control as §5.1.
 - **Rate bucket**: shares the **AI bucket** (`AI_REQUESTS_PER_MINUTE`, 30/min default) with `/ai/stream` and quiz generate; exceeding it returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
-- **Error codes**: `400 DOMAIN_BLOCKED_BY_PRIVACY` (blacklisted domain), `422 VALIDATION_ERROR` (malformed body; the `dwell_time_seconds` upper bound is planned — BE-31), `502 UPSTREAM_AI_ERROR` / `502 UPSTREAM_QUOTA_EXCEEDED` (upstream faults; a provider-side 429 maps onto `UPSTREAM_QUOTA_EXCEEDED`, no new code), `429 RATE_LIMIT_EXCEEDED` (AI bucket, `Retry-After`).
+- **Error codes**: `400 DOMAIN_BLOCKED_BY_PRIVACY` (blacklisted domain), `422 VALIDATION_ERROR` (malformed body; the `dwell_time_seconds` upper bound of **3600** is Live since BE-31), `502 UPSTREAM_AI_ERROR` / `502 UPSTREAM_QUOTA_EXCEEDED` (upstream faults; a provider-side 429 maps onto `UPSTREAM_QUOTA_EXCEEDED`, no new code), `429 RATE_LIMIT_EXCEEDED` (AI bucket, `Retry-After`).
 
 ### 5.3a POST `/api/v1/ai/proactive/dismiss` (Insight Dismissal — BE-24, ADR-018)
 - **Description**: Report that the user dismissed an insight-type proactive suggestion for the current page's domain. The backend caches a 24h suppression for that `(user, domain)` via the Redis key `insight_dismissed:{user_id}:{domain}` (TTL 24h, idempotent — repeated calls refresh nothing beyond the existing window). Subsequent `POST /ai/proactive-suggest` responses for that domain omit the optional `insight` field for 24h while the plain hint continues to work. The call is intentional-noise tolerant: an unknown domain simply caches a suppression that never matches anything.
@@ -908,7 +908,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       ],
       "total": 42,
       "page": 1,
-      "page_size": 20,
+      "page_size": 50,
       "total_pages": 3
     }
   }
