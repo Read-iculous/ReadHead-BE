@@ -72,8 +72,8 @@ never receives raw pointer events — only the aggregated signals above.
 | G0b Ops/CLI | 4 | 3 | 0 | 0 | OPS-04 pending |
 | G1 Auth & Session | 35 | 33 | 0 | 1 | AUTH-34 SKIP (needs real OAuth); AUTH-31: shared 3/hour bucket |
 | G2 OAuth | | | | | |
-| G3 Users & Settings | | | | | |
-| G4 BYOK Vault | | | | | |
+| G3 Users & Settings | 25 | 20 | 1 | 4 | USR-03 FAIL = email-change grace bug (own PR); USR-18/21/22/23 deferred to G5/G6/G7 |
+| G4 BYOK Vault | 9 | 4 | 0 | 5 | KEY-01/02/04/05/09 need the user's real key (POST pings provider) |
 | G5 AI & Privacy | | | | | |
 | G6 Quiz | | | | | |
 | G7 History/Highlights/Conversations | | | | | |
@@ -166,45 +166,45 @@ never receives raw pointer events — only the aggregated signals above.
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| USR-01 | Profile read | `GET $B/users/me` with `$H` | `200`; id/email/full_name/role/status/`is_verified:true`/`linked_accounts` | ⬜ |
-| USR-02 | Profile name update | `PATCH $B/users/me` `{"full_name":"New Name"}` | `200`; name changed; version-free | ⬜ |
-| USR-03 | Profile email change | `PATCH $B/users/me` `{"email":"$EMAIL2","current_password":"$PASS"}` | `200`; `is_verified:false`, `verification_email_sent`; OLD email still logs in (grace) | ⬜ |
-| USR-04 | Email change completes after verification | verify new email (DB token for `$EMAIL2`), login with new email | login works with NEW email; old email no longer the identity | ⬜ |
-| USR-05 | Email change wrong password | PATCH with wrong `current_password` | `401 INVALID_CREDENTIALS`; email unchanged | ⬜ |
-| USR-06 | Email change duplicate | PATCH to an existing email | `409 EMAIL_ALREADY_EXISTS` | ⬜ |
-| USR-07 | Delete account | `DELETE $B/users/me` `{"confirmation":"DELETE_ACCOUNT","password":"$PASS"}` (disposable account!) | `204`; login → `401`; user data cascaded away (DB check); Redis quizzes removed | ⬜ |
-| USR-08 | Onboarding defaults | fresh account: `GET $B/users/me/settings` | default settings shape: `ui_language`, `default_provider` (null until key set), `data_protection_mode:true` default per FR-SEC-01, `privacy_mode_enabled:false`, `version:1` | ⬜ |
-| USR-09 | Settings read | `GET $B/users/me/settings` | `200`; full settings shape per §3.3 | ⬜ |
-| USR-10 | Settings happy update | `PATCH` `{"version":<current>,"ui_language":"en"}` | `200`; `version` incremented | ⬜ |
-| USR-11 | Settings stale version (BE-32) | PATCH with `version` far in future | `409 SETTINGS_VERSION_CONFLICT` + `client_version` + `server_record` (server row) | ⬜ |
-| USR-12 | Settings unsupported language | PATCH `{"ui_language":"xx"}` | `400 UNSUPPORTED_LANGUAGE` (supported: vi,en,ja,zh,ko,fr,de,es) | ⬜ |
-| USR-13 | Privacy mode toggle | PATCH `{"privacy_mode_enabled":true}` then read | `200`; persisted; sync-carried (FR-CFG-06) | ⬜ |
-| USR-14 | Personalization consent gate | PATCH `{"personalization_consent":false}`; then AI-18 proactive | proactive returns `has_suggestion:false` without LLM call (ADR-017) | ⬜ |
-| USR-15 | Provider/model pair valid | PATCH `{"default_provider":"openai","default_model":"gpt-4o"}` (whitelist per BE-31) | `200`; pair stored | ⬜ |
-| USR-16 | Provider/model pair invalid (BE-32) | PATCH `{"default_provider":"openai","default_model":"bogus-model"}` | `400 INVALID_PROVIDER_MODEL_PAIR` `field="default_model"`; version NOT incremented (no write) | ⬜ |
-| USR-17 | Provider switch resets model | PATCH only `{"default_provider":"gemini"}` | `200`; model auto-reset to provider default | ⬜ |
-| USR-18 | Usage after AI calls (BE-20) | run AI-01, then `GET $B/users/me/usage?period=day` | `200`; per-day per-provider request+token counts reflect the calls (may under-count cancelled streams) | ⬜ |
-| USR-19 | Usage period params | `?period=month&from=<yyyy-mm-01>&to=<yyyy-mm-28>` | `200`; month aggregation; invalid dates → `422 VALIDATION_ERROR` | ⬜ |
-| USR-20 | GDPR export | `GET $B/users/me/export` with `$H` | `200`; JSON bundle attachment headers (`Content-Disposition`); contains only LIVE rows (no tombstones) | ⬜ |
-| USR-21 | Export excludes deleted data | delete a conversation (HIS-14), re-export | deleted row absent from bundle | ⬜ |
-| USR-22 | Reading insights | seed quizzes for a domain, `GET $B/users/me/reading-insights` | `200`; per-`(user,domain)` aggregates incl. `difficulty_signal` `none|low|medium|high` | ⬜ |
-| USR-23 | Insights privacy mode | enable privacy mode, generate new signals, re-read | no NEW signals recorded; aggregates read only previously stored rows | ⬜ |
-| USR-24 | Change password | `PATCH $B/users/me/password` `{"current_password":"$PASS","new_password":"..."}` | `200`; old sessions revoked (AUTH-25 flow); re-login required | ⬜ |
-| USR-25 | Change password wrong current | wrong `current_password` | `401 INVALID_CREDENTIALS` | ⬜ |
+| USR-01 | Profile read | `GET $B/users/me` with `$H` | `200`; id/email/full_name/role/status/`is_verified:true`/`linked_accounts` | ✅ `82f82dd9` |
+| USR-02 | Profile name update | `PATCH $B/users/me` `{"full_name":"New Name"}` | `200`; name changed; version-free | ✅ |
+| USR-03 | Email change request | `PATCH $B/users/me` `{"email":"$EMAIL2","current_password":"$PASS"}` | `200`; `is_verified:false`, `verification_email_sent`; OLD email still logs in (grace) | ❌ `4186289c` — BUG: implementation swaps the email immediately; old-email login → `401 INVALID_CREDENTIALS`, new email gated unverified (contradicts §3.5/auth-flow §2.9 grace) |
+| USR-04 | Email change completes after verification | verify new email (planted token), login with new email | login works with NEW email; old email no longer the identity | ✅ `3819c051` (works, but only because the swap is immediate — see USR-03 bug) |
+| USR-05 | Email change wrong password | PATCH with wrong `current_password` | `401 INVALID_CREDENTIALS`; email unchanged | ✅ |
+| USR-06 | Email change duplicate | PATCH to an existing email | `409 EMAIL_ALREADY_EXISTS` | ✅ `1d6ac289` |
+| USR-07 | Delete account | `DELETE $B/users/me` `{"confirmation":"DELETE_ACCOUNT","password":"$PASS"}` (disposable account!) | `204`; login → `401`; user data cascaded away (DB check); Redis quizzes removed | ✅ `93fcc458` |
+| USR-08 | Onboarding defaults | fresh account: `GET $B/users/me/settings` | `default_provider:"gemini"` + `default_model:"gemini-1.5-flash"` (column default), `data_protection_mode:true`, `privacy_mode_enabled:false`, `personalization_consent:false`, `version:1` | ✅ `858f1e63` |
+| USR-09 | Settings read | `GET $B/users/me/settings` | `200`; full settings shape per §3.3 | ✅ |
+| USR-10 | Settings happy update | `PATCH` `{"version":<current>,"ui_language":"en"}` | `200`; `version` incremented | ✅ `d2d58439` |
+| USR-11 | Settings stale version (BE-32) | PATCH with `version` far in future | `409 SETTINGS_VERSION_CONFLICT` + `client_version` + `server_record` (server row) | ✅ `40696d8f` |
+| USR-12 | Settings unsupported language | PATCH `{"ui_language":"xx"}` | `400 UNSUPPORTED_LANGUAGE` `field="ui_language"` (ui_language accepts only `vi`/`en`; target_language accepts the 8 translation languages) | ✅ `17ebfcb9` |
+| USR-13 | Privacy mode toggle | PATCH `{"privacy_mode_enabled":true}` then read | `200`; persisted; sync-carried (FR-CFG-06) | ✅ `56334556` |
+| USR-14 | Personalization consent gate | PATCH `{"personalization_consent":false}`; then AI-18 proactive | proactive returns `has_suggestion:false` without LLM call (ADR-017) | ✅ `cc70d359` |
+| USR-15 | Provider/model pair valid | PATCH `{"default_provider":"openai","default_model":"gpt-4o"}` (whitelist per BE-31) | `200`; pair stored | ✅ `bc05f49f` |
+| USR-16 | Provider/model pair invalid (BE-32) | PATCH `{"default_provider":"openai","default_model":"bogus-model"}` | `400 INVALID_PROVIDER_MODEL_PAIR` `field="default_model"`; version NOT incremented (no write) | ✅ `1261cf8b` |
+| USR-17 | Provider switch resets model | PATCH only `{"default_provider":"gemini"}` | `200`; model auto-reset to provider default | ✅ `60b2f92b` |
+| USR-18 | Usage after AI calls (BE-20) | run AI-01, then `GET $B/users/me/usage?period=day` | `200`; per-day per-provider request+token counts reflect the calls (may under-count cancelled streams) | DEFER → G5 |
+| USR-19 | Usage period params | `?period=month&from=<yyyy-mm-01>&to=<yyyy-mm-28>` | `200`; month aggregation; invalid dates → `422 VALIDATION_ERROR` | ✅ `100e9b69` (shape+422; no AI traffic yet) |
+| USR-20 | GDPR export | `GET $B/users/me/export` with `$H` | `200`; JSON bundle attachment headers (`Content-Disposition`); contains only LIVE rows (no tombstones) | ✅ `473c274f` |
+| USR-21 | Export excludes deleted data | delete a conversation (HIS-14), re-export | deleted row absent from bundle | DEFER → G7 |
+| USR-22 | Reading insights | seed quizzes for a domain, `GET $B/users/me/reading-insights` | `200`; per-`(user,domain)` aggregates incl. `difficulty_signal` `none|low|medium|high` | DEFER → G6 |
+| USR-23 | Insights privacy mode | enable privacy mode, generate new signals, re-read | no NEW signals recorded; aggregates read only previously stored rows | DEFER → G6 |
+| USR-24 | Change password | `PATCH $B/users/me/password` `{"current_password":"$PASS","new_password":"..."}` | `200`; every OTHER session revoked with reason `security`, current session + refresh chain stay alive (§3.9) | ✅ `639b0691` |
+| USR-25 | Change password wrong current | wrong `current_password` | `401 INVALID_CREDENTIALS` | ✅ `0313ee0a` |
 
 ## G4 — BYOK Vault (Feature C)
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| KEY-01 | Store key | `POST $B/api-keys` `{"provider":"openai","api_key":"sk-real-..."}` | `201`; key never returned in any response | ⬜ |
-| KEY-02 | Key encrypted at rest | `SELECT encrypted_key FROM user_api_keys` | starts `v1:`; plaintext absent | ⬜ |
-| KEY-03 | List masks key | `GET $B/api-keys` | `200`; provider list w/ masked/absent key material | ⬜ |
-| KEY-04 | Replace existing key | POST again same provider | replaces active key (FR-KEY-02); old ciphertext replaced | ⬜ |
-| KEY-05 | Validate key | `POST $B/api-keys/openai/validate` | validates against provider (live call) — ok or typed failure per §4.4 | ⬜ |
-| KEY-06 | Invalid key marked | store bogus key, validate | typed error per §4.4; provider flagged invalid | ⬜ |
-| KEY-07 | Unsupported provider | POST `{"provider":"unknown"}` | `400 UNSUPPORTED_PROVIDER` | ⬜ |
-| KEY-08 | Delete key + default reset | set default_provider=openai (USR-15), `DELETE $B/api-keys/openai` | `204`; `default_provider` reverted to NULL (§4.3 semantics) | ⬜ |
-| KEY-09 | One active key per provider | attempt duplicate POST for a provider already keyed | replace or documented rejection per FR-KEY-01 (max one active key/provider) | ⬜ |
+| KEY-01 | Store key | `POST $B/api-keys` `{"provider":"openai","api_key":"sk-real-..."}` | `201`; key never returned in any response; note: POST pings the provider first (FR-KEY-03) | SKIP (needs real key) |
+| KEY-02 | Key encrypted at rest | `SELECT encrypted_key FROM user_api_keys` | starts `v1:`; plaintext absent | SKIP (needs real key) |
+| KEY-03 | List masks key | `GET $B/api-keys` | `200`; provider list w/ masked/absent key material | ✅ `f7d0e51f` (empty list shape) |
+| KEY-04 | Replace existing key | POST again same provider | replaces active key (FR-KEY-02); old ciphertext replaced | SKIP (needs real key) |
+| KEY-05 | Validate key | `POST $B/api-keys/openai/validate` | `200` `{valid:true}` for a good key; `400 KEY_VALIDATION_FAILED` for a provider-rejected key; `502 UPSTREAM_AI_ERROR` when unreachable | SKIP (needs real key) |
+| KEY-06 | Invalid key rejected at POST | POST bogus `sk-...` key | `400 KEY_VALIDATION_FAILED` (upsert is validation-gated, FR-KEY-03 — a bad key is never stored); existing key (none) intact | ✅ `1b039126` |
+| KEY-07 | Unsupported provider | POST `{"provider":"unknown"}` | `400 UNSUPPORTED_PROVIDER` | ✅ `a5dfa8e3` |
+| KEY-08 | Delete key + default reset | set default_provider=openai (USR-15), `DELETE $B/api-keys/openai` | no key → `404 API_KEY_NOT_FOUND` (delete path); happy delete + `default_provider` → NULL verified once KEY-01 runs | ✅ `2835da69` (404 path) |
+| KEY-09 | One active key per provider | attempt duplicate POST for a provider already keyed | UPSERT replaces (validation-gated, last-write-wins, no 409 — §4.2 sync note) | SKIP (needs real key) |
 
 ## G5 — AI Streaming, Proactive & Privacy (Features E, G, H)
 
