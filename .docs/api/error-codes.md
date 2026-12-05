@@ -21,7 +21,7 @@ Each code carries a **Status**: `Live` (implemented), `Planned` / `Planned (BE-x
 | HTTP Status | Error Code | Description | Status |
 |---|---|---|---|
 | `401` | `UNAUTHORIZED` | Authentication credentials missing, invalid or malformed | Live |
-| `401` | `INVALID_CREDENTIALS` | Incorrect email or password (`POST /auth/login`); wrong `current_password` on change-email (§3.5) and change-password (§3.9, planned — BE-29) | Live |
+| `401` | `INVALID_CREDENTIALS` | Incorrect email or password (`POST /auth/login`); wrong `current_password` on change-email (§3.5) and change-password (§3.9, Live since BE-29) | Live |
 | `401` | `TOKEN_EXPIRED` | Access token has expired; client should refresh | Live |
 | `401` | `TOKEN_INVALID` | Malformed or improperly signed JWT | Live |
 | `401` | `REFRESH_TOKEN_EXPIRED` | Refresh token expired; user must log in again | Live |
@@ -39,7 +39,7 @@ Each code carries a **Status**: `Live` (implemented), `Planned` / `Planned (BE-x
 | `400` | `INVALID_JSON` | Malformed JSON request body | Live |
 | `400` | `OAUTH_EMAIL_MISSING` | OAuth provider account has no public or verified email address | Live |
 | `400` | `CANNOT_MODIFY_SELF_STATUS` | Administrators cannot suspend, ban, or alter their own account status | Live |
-| `400` | `LAST_ADMIN_LOCKOUT` | Suspending or banning the **last active administrator** is rejected (`PATCH /admin/users/{id}/status`, planned — BE-27). Moderating other administrators remains allowed; the last admin must always be able to act on everyone else | Planned (BE-27) |
+| `400` | `LAST_ADMIN_LOCKOUT` | Suspending or banning the **last active administrator** is rejected (`PATCH /admin/users/{id}/status`, Live since BE-27). Moderating other administrators remains allowed; the last admin must always be able to act on everyone else | Planned (BE-27) |
 | `400` | `QUIZ_ALREADY_SUBMITTED` | Quiz has already been submitted and graded; submitted quizzes cannot be retaken (no retry/reset path) | Live |
 | `400` | `UNSUPPORTED_LANGUAGE` | Unsupported language value: `ui_language` outside `{vi, en}` in `PATCH /users/me/settings`, or `target_language` outside the supported translation set (`vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es`) in settings PATCH or `POST /ai/stream` | Live (BE-21) |
 | `409` | `EMAIL_ALREADY_EXISTS` | Registration email already registered (also `PATCH /users/me` email change) | Live |
@@ -78,7 +78,7 @@ Token semantics: unknown/already-consumed → `*_INVALID`; known-but-past-expiry
 |---|---|---|---|
 | `409` | `SYNC_CONFLICT` | Stale version detected. Target record was updated by another device. Also returned for a **duplicate `create` push** (an `entity_id` that already exists on the server, tombstoned included — §8.2); `create` mutations are otherwise accepted without `base_version` and the server assigns the initial version | Live |
 | `409` | `SETTINGS_VERSION_CONFLICT` | Stale optimistic `version` on `PATCH /users/me/settings` — settings were changed on another device; the response carries the server record and the client's submitted version for conflict resolution (endpoints §3.4). **Live since BE-32**; sync push version conflicts remain `SYNC_CONFLICT` | Active |
-| `409` | `CONVERSATION_BUSY` | Conversation is actively streaming tokens in another tab session. Applies to binding (§5.5 — Live). Single delete while streaming (`DELETE /conversations/{id}` — client must stop the stream first) and the per-row skip in bulk delete (`DELETE /conversations`) are planned — BE-26; the current implementation does not yet reject/skip deletes of streaming conversations | Live (bind); delete paths Planned (BE-26) |
+| `409` | `CONVERSATION_BUSY` | Conversation is actively streaming tokens in another tab session. Applies to binding (§5.5 — Live). Single delete while streaming (`DELETE /conversations/{id}` — client must stop the stream first) and the per-row skip in bulk delete (`DELETE /conversations`) are **Live since BE-26** | Live |
 | `410` | `CURSOR_EXPIRED` | Cursor retention anchor older than 30 days; rebuild synced cache while preserving drafts, credentials and pending mutations | Live |
 | `400` | `INVALID_SYNC_CURSOR` | Invalid Base64url cursor, unsupported version or invalid tuple/checkpoint fields | Live |
 | `400` | `INVALID_SYNC_MUTATION` | Malformed mutation schema/payload, unsupported entity type/action, or invalid entity fields; an invalid batch is atomic and applies no changes | Live |
@@ -106,7 +106,7 @@ Token semantics: unknown/already-consumed → `*_INVALID`; known-but-past-expiry
 | `500` | `PERSISTENCE_FAILED` | Failed to atomically commit stream completion and assistant message to database | Live |
 | `503` | `DEPENDENCY_UNHEALTHY` | Registered for database connection failure (hard service outage). **Reserved — no code path currently raises it**; health probes report dependency state instead (§1.1). Kept in the registry like `ACCOUNT_INACTIVE` | Reserved |
 | `503` | `REFRESH_TEMPORARILY_UNAVAILABLE` | Refresh lock timeout or recently rotated token with unavailable grace result; Retry-After: 1, no global logout | Live |
-| `503` | `SERVICE_DEGRADED` | Ephemeral feature temporarily unavailable due to Redis downtime (ephemeral quiz submit/cache cleanup, sync lock contention is planned — BE-31). Second semantic: **OAuth provider login is not configured** — `POST /auth/oauth/google|github` when the provider's client credentials are absent from configuration (`auth_service.oauth`) | Live |
+| `503` | `SERVICE_DEGRADED` | Ephemeral feature temporarily unavailable due to Redis downtime (ephemeral quiz submit/cache cleanup, sync lock contention — all **Live since BE-31**). Second semantic: **OAuth provider login is not configured** — `POST /auth/oauth/google|github` when the provider's client credentials are absent from configuration (`auth_service.oauth`) | Live |
 
 ### 2.8 Rate Limiting & Concurrency (`429` — Platform Ops & Guardrails)
 | HTTP Status | Error Code | Description | Status |

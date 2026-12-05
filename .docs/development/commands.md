@@ -51,6 +51,14 @@ pytest tests/integration/
 pytest tests/integration/test_ai_quiz_oauth_admin.py tests/integration/test_account_cache_url_refresh_errors.py tests/integration/test_concurrency_privacy_review.py tests/integration/test_send_disconnect_domain_password.py -v
 ```
 
+### 3.0 Manual E2E scenario checklist (live server)
+```text
+# Full-system manual verification checklist (~203 cases, groups G0-G10)
+# File: .docs/development/e2e-scenarios.md - environment setup (§0), FE-supplied
+# signals, per-case curl steps + expected results, status legend and summary table.
+# Run one group per session; record request-IDs for any FAIL.
+```
+
 ### 3.1 Performance harness (BE-33, VT-13) & AI evaluation assets (VT-18)
 ```bash
 # Performance harness, scenarios S1-S7 against the local compose stack

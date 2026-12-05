@@ -1,0 +1,357 @@
+# E2E Scenario Checklist — Full System (Manual)
+
+> **Status**: Working checklist for manual end-to-end verification of every documented
+> behavior in `.docs/api/endpoints.md` + `.docs/api/error-codes.md` against a live server.
+> Scope note: `GET /admin/users/{id}` is intentionally **out of MVP scope** (§9.2).
+> Companion documents: `.docs/development/commands.md` (setup), `implementation-status.md`.
+
+## 0. Environment
+
+### 0.1 Start the stack
+
+```powershell
+# 1. Storage (PostgreSQL 15 + Redis 7) via docker compose
+docker compose up -d
+docker compose ps   # readhead_postgres, readhead_redis healthy
+
+# 2. Server (local uvicorn against the compose storage)
+$env:DATABASE_URL="postgresql+asyncpg://readhead_user:readhead_password@localhost:5432/readhead_db"
+$env:REDIS_URL="redis://localhost:6379/0"
+$env:JWT_SECRET_KEY=("k"*48)
+$env:ENCRYPTION_MASTER_KEY=[Convert]::ToBase64String([byte[]]::new(32))
+# raise rate limits for testing (set back to defaults for G0.10/G1.24 rate-limit cases)
+$env:AUTH_REQUESTS_PER_MINUTE="1000"; $env:API_REQUESTS_PER_MINUTE="1000"
+$env:AI_REQUESTS_PER_MINUTE="1000"
+.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
+```
+
+### 0.2 Helpers used throughout
+
+```powershell
+$B  = "http://localhost:8000/api/v1"     # base URL
+$T  = "<access_token>"                    # Bearer token of the current account
+$R  = "<refresh_token>"
+$H  = @{ Authorization = "Bearer $T" }
+$ADMIN = "<admin_access_token>"           # created via OPS-01
+```
+
+- **Email verification without Resend**: token rows are readable from the DB —
+  `docker exec readhead_postgres psql -U readhead_user -d readhead_db -t -c "SELECT token FROM email_verification_tokens ORDER BY created_at DESC LIMIT 1"`
+  (same pattern for `password_reset_tokens`). Or set the account verified directly:
+  `UPDATE users SET is_verified = true WHERE email = '...'`.
+- **AI/Quiz happy paths need a real provider key** (BYOK): store it with KEY-01 and set
+  the default provider (USR-08). Each AI happy-path case costs real provider quota; error
+  paths are free. Mark skipped happy paths as `SKIP (needs key)`.
+- **Request-ID tracing**: every response carries `X-Request-ID`; on any FAIL, grep the
+  server log for that ID before recording the failure.
+- **Status legend**: ⬜ NOT RUN · ✅ PASS · ❌ FAIL (+ request-ID + note) · SKIP (reason).
+
+### 0.3 FE-supplied signals (what the extension sends, what BE must do)
+
+| FE signal (content script) | Arrives at | BE responsibility (case refs) |
+|---|---|---|
+| Text selection (`mouseup`/`keyup`) | `selected_text` (≤10 KB) on `/ai/stream`, `/ai/proactive-suggest` | AI-16, AI-22 |
+| Inactivity > 45 s (mouse/scroll/keydown) | triggers `POST /ai/proactive-suggest` with `paragraph_hash`, `dwell_time_seconds` | AI-18..AI-21 |
+| Dwell time measurement | `dwell_time_seconds` (≤3600) on proactive + `reading_time_seconds` (≤86400) on history POST | HIS-02, AI-19 |
+| Privacy mode (`privacy_mode_enabled`) | all tracking local, zero telemetry; ephemeral AI/quiz paths | AI-14..AI-15, QUIZ-12, USR-13 |
+
+Raw eye/mouse tracking does not exist in the MVP (SRS: no camera/sensor hardware); BE
+never receives raw pointer events — only the aggregated signals above.
+
+## Status Summary
+
+| Group | Cases | PASS | FAIL | SKIP | Notes |
+|---|---|---|---|---|---|
+| G0 Infra | | | | | |
+| G0b Ops/CLI | | | | | |
+| G1 Auth & Session | | | | | |
+| G2 OAuth | | | | | |
+| G3 Users & Settings | | | | | |
+| G4 BYOK Vault | | | | | |
+| G5 AI & Privacy | | | | | |
+| G6 Quiz | | | | | |
+| G7 History/Highlights/Conversations | | | | | |
+| G8 Sync | | | | | |
+| G9 Admin | | | | | |
+| G10 Security | | | | | |
+
+## G0 — Infrastructure & Cross-cutting
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| INF-01 | Readiness probe healthy | `GET $B/health` | `200`; JSON reports app + PostgreSQL + Redis checks healthy | ⬜ |
+| INF-02 | Readiness fails visibly when Redis down | `docker stop readhead_redis`, retry INF-01, then `docker start readhead_redis` | `503` (or degraded detail) naming the failed dependency; recovers to `200` after restart | ⬜ |
+| INF-03 | Liveness probe | `GET $B/health/live` | `200`, minimal body, no dependency checks performed | ⬜ |
+| INF-04 | Response envelope success shape | any happy-path GET (INF-05) | body has `data` key (+ optional `message`); errors instead have `detail`/`code`/`field` | ⬜ |
+| INF-05 | Pagination defaults | `GET $B/conversations` with `$H` | `200`; `data.items` array, `total`; default `page_size` 20 | ⬜ |
+| INF-06 | Pagination bounds | `GET $B/conversations?page=0` and `?page_size=999` | `422 VALIDATION_ERROR` (page/page_size out of documented bounds) | ⬜ |
+| INF-07 | CORS preflight | `OPTIONS $B/users/me` with `Origin: chrome-extension://...` + `Access-Control-Request-Method: GET` | CORS headers returned per deployment config; disallowed origin gets no `Access-Control-Allow-Origin` | ⬜ |
+| INF-08 | Correlation middleware | any request; inspect response headers | `X-Request-ID` present, matches an entry in the server log | ⬜ |
+| INF-09 | 404 unknown route | `GET $B/nonexistent` with `$H` | `404` envelope-style error body (not HTML) | ⬜ |
+| INF-10 | 422 malformed JSON body | `POST $B/auth/login` with raw text `not-json` | `422 VALIDATION_ERROR`, structured body | ⬜ |
+| INF-11 | Rate-limit response shape | set `API_REQUESTS_PER_MINUTE=3`, restart, fire 5 rapid `GET $B/users/me`, restore | 4th/5th → `429 RATE_LIMIT_EXCEEDED` with `Retry-After` header | ⬜ |
+| INF-12 | 401 unauthenticated | `GET $B/users/me` without header | `401` typed error code (`UNAUTHORIZED`/`TOKEN_INVALID`), never a stack trace | ⬜ |
+| INF-13 | Alembic head applied | `docker exec readhead_postgres psql -U readhead_user -d readhead_db -t -c "SELECT version_num FROM alembic_version"` | matches the latest migration referenced in `implementation-status.md` | ⬜ |
+
+## G0b — Ops / CLI jobs (run inside the venv; document output)
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| OPS-01 | Admin bootstrap | `.venv\Scripts\python.exe -m app.cli.create_admin <email> <password>` (or documented command shape) | admin user created; login works; role = `admin` | ⬜ |
+| OPS-02 | Key rotation dry shape | run `app.cli.rotate_keys --help` (documented in commands.md §5) | help prints; no plaintext keys printed | ⬜ |
+| OPS-03 | Maintenance purge | run the maintenance job from commands.md §5 against the compose DB | expired email-verification/reset tokens + old audit logs purged; active rows untouched | ⬜ |
+| OPS-04 | Seeding reproducibility | any scenario can be reproduced from an empty DB (drop+recreate via compose) | documented steps in this file suffice | ⬜ |
+
+## G1 — Authentication & Session (Feature A)
+
+**Setup**: fresh account pool per pass. `$EMAIL`/`$PASS` variables per row.
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| AUTH-01 | Register success | `POST $B/auth/register` `{"email":"$EMAIL","password":"$PASS","full_name":"E2E User"}` | `201`; `data` has id/email/role=user/status=active/`is_verified:false`/`verification_email_sent` | ⬜ |
+| AUTH-02 | Register duplicate email | repeat AUTH-01 with same email (different case, e.g. upper-case local part) | `409 EMAIL_ALREADY_EXISTS` | ⬜ |
+| AUTH-03 | Register email casefold normalization | register `User+X@Example.COM`, then login with `user+x@example.com` | same account; no second row (`users` table check) | ⬜ |
+| AUTH-04 | Register password too short | password `Ab1!` | `422 VALIDATION_ERROR` `field="password"` | ⬜ |
+| AUTH-05 | Register password >72 bytes | 73-byte valid password | `422 VALIDATION_ERROR` | ⬜ |
+| AUTH-06 | Register password with NUL | JSON body containing `\u0000` in password | `422 VALIDATION_ERROR` (never bcrypt 500) | ⬜ |
+| AUTH-07 | Register invalid email | `"not-an-email"` | `422 VALIDATION_ERROR` | ⬜ |
+| AUTH-08 | Login before verification | correct credentials, `is_verified=false` | `403 EMAIL_NOT_VERIFIED`, body has `can_resend: true`, no tokens issued | ⬜ |
+| AUTH-09 | Login wrong password (verified account) | verified account + wrong password | `401 INVALID_CREDENTIALS` (uniform, non-enumerating) | ⬜ |
+| AUTH-10 | Login unknown email | nonexistent address + any password | `401 INVALID_CREDENTIALS` identical body to AUTH-09 | ⬜ |
+| AUTH-11 | Verify email via DB token | read token from `email_verification_tokens`, `POST $B/auth/verify-email` `{"token":...}` | `200`; `{"verified": true}`; `users.is_verified=true` | ⬜ |
+| AUTH-12 | Verify replayed token | repeat AUTH-11 same token | `200` neutral `"Email already verified."` (no error on double-click) | ⬜ |
+| AUTH-13 | Verify consumed/unknown token | reused token second time, then random token | both `400 VERIFICATION_TOKEN_INVALID` | ⬜ |
+| AUTH-14 | Verify expired token | row with past `expires_at` (manual UPDATE) | `400 VERIFICATION_TOKEN_EXPIRED` | ⬜ |
+| AUTH-15 | Resend verification (unknown email) | `POST $B/auth/verify-email/resend` `{"email":"nobody@x.com"}` | `200` neutral message; nothing stored for unknown address | ⬜ |
+| AUTH-16 | Resend verification (real email) | same call, real address | `200` same neutral message; new token row appears | ⬜ |
+| AUTH-17 | Resend per-email cap 3/hour | call resend 4× for same address (limits restored) | 4th → `429 RATE_LIMIT_EXCEEDED` + `Retry-After` | ⬜ |
+| AUTH-18 | Login success shape | verified account login | `200`; `data`: access_token, refresh_token, `token_type:"bearer"`, `expires_in:900` | ⬜ |
+| AUTH-19 | Login password >72 bytes suffix | register 8-byte password; login with 8-byte prefix + 65-byte suffix | `422 VALIDATION_ERROR`; must NOT authenticate as truncated prefix | ⬜ |
+| AUTH-20 | Second login = second session | login twice | both succeed; two `auth_sessions` rows; both access tokens work | ⬜ |
+| AUTH-21 | Refresh rotation | `POST $B/auth/refresh` `{"refresh_token":"$R"}` | `200` with NEW access+refresh pair; old refresh token no longer valid | ⬜ |
+| AUTH-22 | Refresh reuse detection | reuse the pre-rotation refresh token from AUTH-21 | `401 REFRESH_TOKEN_REVOKED` (after 30s grace) or grace success within 30s window — per §2.5 protocol | ⬜ |
+| AUTH-23 | Refresh garbage token | `{"refresh_token":"garbage"}` | `401 TOKEN_INVALID` | ⬜ |
+| AUTH-24 | Refresh concurrent rotation race | fire 3 parallel refreshes with the same token | exactly one wins; others return the same successor pair (grace) or `503 REFRESH_TEMPORARILY_UNAVAILABLE` + `Retry-After: 1`; never two distinct pairs | ⬜ |
+| AUTH-25 | Refresh after password reset | see AUTH-30 first, then old refresh token | `401 REFRESH_TOKEN_REVOKED` | ⬜ |
+| AUTH-26 | Logout own session | `POST $B/auth/logout` `{"refresh_token":"$R"}` with matching access token | `204`; subsequent refresh → `401 REFRESH_TOKEN_REVOKED`; other session still works | ⬜ |
+| AUTH-27 | Logout cross-session token (BE-32) | session-A access token + session-B refresh token | `401 REFRESH_TOKEN_MISMATCH`, uniform anti-enumeration body | ⬜ |
+| AUTH-28 | Logout garbage refresh | `{"refresh_token":"not-a-jwt"}` | `401 TOKEN_INVALID` (kept distinct from AUTH-27) | ⬜ |
+| AUTH-29 | Logout foreign-user token | user-A access + user-B refresh | `401 REFRESH_TOKEN_MISMATCH` (same uniform body as AUTH-27) | ⬜ |
+| AUTH-30 | Forgot password neutral response | `POST $B/auth/forgot-password` for existing + unknown email | both `200` identical neutral message | ⬜ |
+| AUTH-31 | Forgot password cap | 4× same address | 4th `429 RATE_LIMIT_EXCEEDED` | ⬜ |
+| AUTH-32 | Reset password flow | read `password_reset_tokens` token, `POST $B/auth/reset-password` `{"token":...,"new_password":"..."}` | `200`; login works with new password only; ALL old sessions revoked (old access token fails next request) | ⬜ |
+| AUTH-33 | Reset token invalid/expired | unknown token / expired row | `400 RESET_TOKEN_INVALID` / `400 RESET_TOKEN_EXPIRED` | ⬜ |
+| AUTH-34 | OAuth-only account reset-link | admin send-reset-link (ADM-06) to an OAuth-only account | `200` neutral; email flow informs about social login, no token issued for nonexistent credential | ⬜ |
+| AUTH-35 | Deleted user refresh | delete account (USR-04), then use old refresh token | `401 UNAUTHORIZED` per §2.5 | ⬜ |
+
+## G2 — OAuth (error paths only on a live server)
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| OAUTH-01 | Google with malformed id_token | `POST $B/auth/oauth/google` `{"id_token":"garbage"}` | `401 TOKEN_INVALID` (validated before lookup) | ⬜ |
+| OAUTH-02 | Google unconfigured provider | run without `GOOGLE_CLIENT_ID` env | `503 SERVICE_DEGRADED` (second semantic) or documented config error | ⬜ |
+| OAUTH-03 | GitHub invalid code | `POST $B/auth/oauth/github` `{"code":"bad"}` | `401 TOKEN_INVALID` | ⬜ |
+| OAUTH-04 | GitHub code without verified email | (manual: GitHub account w/o verified primary email) | `400 OAUTH_EMAIL_MISSING` | ⬜ |
+| OAUTH-05 | Happy-path auto-link | (manual: real OAuth credentials) password-registered email logs in via Google | `200`; same account id; `oauth_accounts` row created | ⬜ |
+
+## G3 — Users, Settings, Usage, Export (Features A, B, G)
+
+**Setup**: verified account with known password (`$PASS`).
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| USR-01 | Profile read | `GET $B/users/me` with `$H` | `200`; id/email/full_name/role/status/`is_verified:true`/`linked_accounts` | ⬜ |
+| USR-02 | Profile name update | `PATCH $B/users/me` `{"full_name":"New Name"}` | `200`; name changed; version-free | ⬜ |
+| USR-03 | Profile email change | `PATCH $B/users/me` `{"email":"$EMAIL2","current_password":"$PASS"}` | `200`; `is_verified:false`, `verification_email_sent`; OLD email still logs in (grace) | ⬜ |
+| USR-04 | Email change completes after verification | verify new email (DB token for `$EMAIL2`), login with new email | login works with NEW email; old email no longer the identity | ⬜ |
+| USR-05 | Email change wrong password | PATCH with wrong `current_password` | `401 INVALID_CREDENTIALS`; email unchanged | ⬜ |
+| USR-06 | Email change duplicate | PATCH to an existing email | `409 EMAIL_ALREADY_EXISTS` | ⬜ |
+| USR-07 | Delete account | `DELETE $B/users/me` `{"confirmation":"DELETE_ACCOUNT","password":"$PASS"}` (disposable account!) | `204`; login → `401`; user data cascaded away (DB check); Redis quizzes removed | ⬜ |
+| USR-08 | Onboarding defaults | fresh account: `GET $B/users/me/settings` | default settings shape: `ui_language`, `default_provider` (null until key set), `data_protection_mode:true` default per FR-SEC-01, `privacy_mode_enabled:false`, `version:1` | ⬜ |
+| USR-09 | Settings read | `GET $B/users/me/settings` | `200`; full settings shape per §3.3 | ⬜ |
+| USR-10 | Settings happy update | `PATCH` `{"version":<current>,"ui_language":"en"}` | `200`; `version` incremented | ⬜ |
+| USR-11 | Settings stale version (BE-32) | PATCH with `version` far in future | `409 SETTINGS_VERSION_CONFLICT` + `client_version` + `server_record` (server row) | ⬜ |
+| USR-12 | Settings unsupported language | PATCH `{"ui_language":"xx"}` | `400 UNSUPPORTED_LANGUAGE` (supported: vi,en,ja,zh,ko,fr,de,es) | ⬜ |
+| USR-13 | Privacy mode toggle | PATCH `{"privacy_mode_enabled":true}` then read | `200`; persisted; sync-carried (FR-CFG-06) | ⬜ |
+| USR-14 | Personalization consent gate | PATCH `{"personalization_consent":false}`; then AI-18 proactive | proactive returns `has_suggestion:false` without LLM call (ADR-017) | ⬜ |
+| USR-15 | Provider/model pair valid | PATCH `{"default_provider":"openai","default_model":"gpt-4o"}` (whitelist per BE-31) | `200`; pair stored | ⬜ |
+| USR-16 | Provider/model pair invalid (BE-32) | PATCH `{"default_provider":"openai","default_model":"bogus-model"}` | `400 INVALID_PROVIDER_MODEL_PAIR` `field="default_model"`; version NOT incremented (no write) | ⬜ |
+| USR-17 | Provider switch resets model | PATCH only `{"default_provider":"gemini"}` | `200`; model auto-reset to provider default | ⬜ |
+| USR-18 | Usage after AI calls (BE-20) | run AI-01, then `GET $B/users/me/usage?period=day` | `200`; per-day per-provider request+token counts reflect the calls (may under-count cancelled streams) | ⬜ |
+| USR-19 | Usage period params | `?period=month&from=<yyyy-mm-01>&to=<yyyy-mm-28>` | `200`; month aggregation; invalid dates → `422 VALIDATION_ERROR` | ⬜ |
+| USR-20 | GDPR export | `GET $B/users/me/export` with `$H` | `200`; JSON bundle attachment headers (`Content-Disposition`); contains only LIVE rows (no tombstones) | ⬜ |
+| USR-21 | Export excludes deleted data | delete a conversation (HIS-14), re-export | deleted row absent from bundle | ⬜ |
+| USR-22 | Reading insights | seed quizzes for a domain, `GET $B/users/me/reading-insights` | `200`; per-`(user,domain)` aggregates incl. `difficulty_signal` `none|low|medium|high` | ⬜ |
+| USR-23 | Insights privacy mode | enable privacy mode, generate new signals, re-read | no NEW signals recorded; aggregates read only previously stored rows | ⬜ |
+| USR-24 | Change password | `PATCH $B/users/me/password` `{"current_password":"$PASS","new_password":"..."}` | `200`; old sessions revoked (AUTH-25 flow); re-login required | ⬜ |
+| USR-25 | Change password wrong current | wrong `current_password` | `401 INVALID_CREDENTIALS` | ⬜ |
+
+## G4 — BYOK Vault (Feature C)
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| KEY-01 | Store key | `POST $B/api-keys` `{"provider":"openai","api_key":"sk-real-..."}` | `201`; key never returned in any response | ⬜ |
+| KEY-02 | Key encrypted at rest | `SELECT encrypted_key FROM user_api_keys` | starts `v1:`; plaintext absent | ⬜ |
+| KEY-03 | List masks key | `GET $B/api-keys` | `200`; provider list w/ masked/absent key material | ⬜ |
+| KEY-04 | Replace existing key | POST again same provider | replaces active key (FR-KEY-02); old ciphertext replaced | ⬜ |
+| KEY-05 | Validate key | `POST $B/api-keys/openai/validate` | validates against provider (live call) — ok or typed failure per §4.4 | ⬜ |
+| KEY-06 | Invalid key marked | store bogus key, validate | typed error per §4.4; provider flagged invalid | ⬜ |
+| KEY-07 | Unsupported provider | POST `{"provider":"unknown"}` | `400 UNSUPPORTED_PROVIDER` | ⬜ |
+| KEY-08 | Delete key + default reset | set default_provider=openai (USR-15), `DELETE $B/api-keys/openai` | `204`; `default_provider` reverted to NULL (§4.3 semantics) | ⬜ |
+| KEY-09 | One active key per provider | attempt duplicate POST for a provider already keyed | replace or documented rejection per FR-KEY-01 (max one active key/provider) | ⬜ |
+
+## G5 — AI Streaming, Proactive & Privacy (Features E, G, H)
+
+**Setup**: verified account + real provider key (KEY-01) + default provider (USR-15), rate limits raised. SSE cases use `Accept: text/event-stream`.
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| AI-01 | Stream explain (happy) | `POST $B/ai/stream` full body: task=explain, tab_id, page_url, page_title, selected_text, page_content, content_type | `200` SSE; `token` events then terminal event; response saved (conversation + messages) | ⬜ |
+| AI-02 | Stream summarize | task=summarize, page_content only | SSE completes; summary persisted | ⬜ |
+| AI-03 | Stream translate + per-request language | task=translate, `target_language":"vi"` override | tokens are Vietnamese; stored setting NOT modified | ⬜ |
+| AI-04 | Translate unsupported language | `target_language":"xx"` | `400 UNSUPPORTED_LANGUAGE` before dispatch | ⬜ |
+| AI-05 | Stream simplify | task=simplify with page_content | SSE completes | ⬜ |
+| AI-06 | Stream chat + conversation continuation | create conversation via AI-01, re-call with `conversation_id` + matching `reading_session_id`/`tab_id` | context continued; message history grows | ⬜ |
+| AI-07 | Missing task input | task=summarize with empty page_content + selected_text | `422 UNREPRESENTATIVE_SOURCE` | ⬜ |
+| AI-08 | No active key | fresh account without key | `400 NO_ACTIVE_API_KEY` | ⬜ |
+| AI-09 | Invalid stored key | store bogus key, stream | typed upstream failure (`401/502` per §5.2 error mapping) | ⬜ |
+| AI-10 | Conversation owner isolation | user-B calls stream with user-A conversation_id | typed ownership error (403/404 per §5.2) | ⬜ |
+| AI-11 | Tab context mismatch | existing conversation, different `reading_session_id` | `400 TAB_CONTEXT_MISMATCH` before writes/lease | ⬜ |
+| AI-12 | Cleared-history exemption | anonymize history (`DELETE /reading/history`), resume conversation with `page_url` | allowed despite URL (page_url NULL row) | ⬜ |
+| AI-13 | 2-streams admission limit | open 2 streams same user, then 3rd | 3rd → `429 STREAM_CONCURRENCY_EXCEEDED` + `Retry-After: 30` | ⬜ |
+| AI-14 | page_content 100 KB cap | 102,401-byte page_content | `422 VALIDATION_ERROR` at boundary | ⬜ |
+| AI-15 | selected_text 10 KB cap | 10,001-byte selected_text | `422 VALIDATION_ERROR` | ⬜ |
+| AI-16 | Client disconnect mid-stream | start stream, abort connection after first token | server cancels; partial usage may under-count (§3.6 caveat); no orphan lock | ⬜ |
+| AI-17 | SSE heartbeat on idle stream | hold a stream open through a slow provider | `comment` heartbeat frames ~8s keep connection alive | ⬜ |
+| AI-18 | Proactive suggest (happy) | `POST $B/ai/proactive-suggest` `{page_url, paragraph_text, dwell_time_seconds:25, bypass_protection:false}` | `200`; `has_suggestion:true` + suggestion_type/suggested_action; insight MAY appear (BE-24) | ⬜ |
+| AI-19 | Proactive dwell bound | `dwell_time_seconds:3601` | `422 VALIDATION_ERROR` `field="dwell_time_seconds"`, no LLM dispatch | ⬜ |
+| AI-20 | Proactive dedup TTL (BE-23) | repeat AI-18 same paragraph within 300 s | immediate `has_suggestion:false`, NO LLM call (no usage change) | ⬜ |
+| AI-21 | Proactive insight cap + dismissal (BE-24) | exhaust 2 insights/day/domain; `POST $B/ai/proactive/dismiss` `{page_url}` → `204`; suggest again | insight field omitted for 24h; plain hint still works | ⬜ |
+| AI-22 | Proactive privacy-blocked domain | blacklisted domain in page_url | `400 DOMAIN_BLOCKED_BY_PRIVACY` | ⬜ |
+| AI-23 | check-sensitive happy | `POST $B/ai/check-sensitive` `{"text":"My email is a@b.com"}` | `200`; `is_sensitive:true`, detected_types, redacted_preview ≤500, `blocked_by_policy` | ⬜ |
+| AI-24 | check-sensitive clean text | innocuous text | `is_sensitive:false`, empty types | ⬜ |
+| AI-25 | check-sensitive empty text | `{"text":"   "}` | **current behavior**: `200` with empty result (contract 422 planned — record actual) | ⬜ |
+| AI-26 | check-sensitive not stored | run AI-23, then export (USR-20) | inspected text absent from export (no persistence) | ⬜ |
+| AI-27 | Privacy mode ephemeral stream | privacy_mode on, stream | no conversation/message rows written; flow works | ⬜ |
+| AI-28 | Feedback submit | `POST $B/ai/feedback` `{message_id:<from AI-01>, rating:"unhelpful", report_reason:"inaccurate", comment:"..."}` | `201` | ⬜ |
+| AI-29 | Feedback duplicate update | repeat AI-28 same message, different reason | update (not duplicate row); latest wins | ⬜ |
+| AI-30 | Feedback anti-enumeration | feedback for other user's message_id / random uuid | `404 MESSAGE_NOT_FOUND` both | ⬜ |
+| AI-31 | Feedback ephemeral message | feedback referencing privacy-mode message id | typed 404 per §5.4 (ephemeral never persisted) | ⬜ |
+| AI-32 | Bind conversation to session | `POST $B/ai/conversations/{id}/bind` `{reading_session_id, page_url}` | `200`; conversation bound | ⬜ |
+| AI-33 | Bind while streaming elsewhere | hold stream on conversation, bind from "other tab" | `409 CONVERSATION_BUSY` | ⬜ |
+| AI-34 | Mid-stream key invalidation | delete provider key while a stream runs | stream completes or maps to mid-stream `403 UPSTREAM_KEY_INVALID` per §5.2 | ⬜ |
+
+## G6 — Quiz (Feature F)
+
+**Setup**: account + key (like G5). `$QT` = a real source text ≥ 20 words.
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| QUIZ-01 | Generate (happy) | `POST $B/quiz/generate` `{page_url, page_text:$QT}` with real key | `200`; `quiz_id`; questions hidden until submit (`correct_option` not exposed) | ⬜ |
+| QUIZ-02 | Source too short | `page_text` < 20 words | `422 VALIDATION_ERROR` | ⬜ |
+| QUIZ-03 | Source 100 KB cap | 102,401-byte `page_text` | `422 VALIDATION_ERROR` | ⬜ |
+| QUIZ-04 | Generate without key | keyless account | `400 NO_ACTIVE_API_KEY` | ⬜ |
+| QUIZ-05 | Submit correct answers | `POST $B/quiz/{id}/submit` with full correct set | `200`; `score` = n; per-question correctness; `correct_option` revealed after submit | ⬜ |
+| QUIZ-06 | Answer set missing (BE-32) | submit with one answer missing | `422 INVALID_ANSWER_SET` `field="answers"`; attempt NOT consumed | ⬜ |
+| QUIZ-07 | Answer set extra/foreign (BE-32) | extra key / foreign `question_id` | `422 INVALID_ANSWER_SET` | ⬜ |
+| QUIZ-08 | Answer value violations | index 4 / non-int | `422 VALIDATION_ERROR` (kept distinct) | ⬜ |
+| QUIZ-09 | Already-submitted precedence | after QUIZ-05, submit a malformed set | `400 QUIZ_ALREADY_SUBMITTED` (guard precedes validation) | ⬜ |
+| QUIZ-10 | Quiz detail (BE-22) | `GET $B/quiz/{id}` | `200`; questions + submitted answers + per-question review; includes score, submitted_at | ⬜ |
+| QUIZ-11 | Quiz owner isolation | user-B GETs user-A quiz id | `404 QUIZ_NOT_FOUND` (not 403) | ⬜ |
+| QUIZ-12 | Ephemeral privacy quiz | privacy mode on, generate + submit | works; then `GET $B/quiz/{id}` → `404 QUIZ_NOT_FOUND` (ephemeral excluded) | ⬜ |
+| QUIZ-13 | Quiz history (BE-22) | `GET $B/quiz?page=1&page_size=20` | `200`; paginated items (Privacy-Mode quizzes excluded) | ⬜ |
+| QUIZ-14 | History filters | `?from=...&to=...` (valid + range > 366 days) | filtered `200`; oversize range `422 VALIDATION_ERROR` | ⬜ |
+| QUIZ-15 | History domain filter | `?domain=example.com` | only that domain's rows | ⬜ |
+| QUIZ-16 | Quiz stats (BE-22) | `GET $B/quiz/stats?from=...&to=...` | `200`; `days[]` + `overall{total_submitted, avg_score}`; required bounds → 422 when missing/oversize | ⬜ |
+| QUIZ-17 | Unsubmitted quiz in history | history includes non-submitted attempts (FR-CMP-06) | item marked unsubmitted (no score leakage) | ⬜ |
+| QUIZ-18 | Quiz of deleted user unreachable | after USR-07 | detail 404 for deleted owner; other users' quizzes intact | ⬜ |
+
+## G7 — Conversations, Reading History & Highlights (Feature I)
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| HIS-01 | Record visit | `POST $B/reading/history` `{page_url, page_title, reading_time_seconds:45}` | `201`; row with `visited_at` | ⬜ |
+| HIS-02 | Dwell bounds | `reading_time_seconds:86401` | `422 VALIDATION_ERROR`; `page_url` > 8192 chars → 422 | ⬜ |
+| HIS-03 | Revisit updates | POST same URL again | row updated (visited_at/reading time), no duplicate | ⬜ |
+| HIS-04 | History list | `GET $B/reading/history?page=1&page_size=20` | `200` paginated | ⬜ |
+| HIS-05 | History filters (BE-28) | `?from=2026-01-01&to=2026-12-01&domain=example.com` | filtered; range > 366 days → `422 VALIDATION_ERROR` | ⬜ |
+| HIS-06 | History stats | `GET $B/reading/history/stats?from=...&to=...` | `200`; aggregates incl. `visited_at`-bucketed data | ⬜ |
+| HIS-07 | Clear history (anonymize) | `DELETE $B/reading/history` | `204`; conversations' `page_url` NULLed (AI-12 relies on this) | ⬜ |
+| HIS-08 | Create highlight | `POST $B/reading/highlights` `{page_url, highlighted_text, color}` | `201`; per-page limit 200 enforced | ⬜ |
+| HIS-09 | Highlight 200/page limit | 201st highlight same URL | `422 VALIDATION_ERROR` (documented limit) | ⬜ |
+| HIS-10 | Highlights list + page filter | `GET $B/reading/highlights?page=1&page_size=50&page_url=...` | `200`; tombstones excluded | ⬜ |
+| HIS-11 | Edit highlight note/color (BE-26) | `PATCH $B/reading/highlights/{id}` | `200`; version+1; updated_at stamped | ⬜ |
+| HIS-12 | Delete highlight | `DELETE .../highlights/{id}` | `204`; soft-delete (tombstone) | ⬜ |
+| HIS-13 | Delete foreign highlight | user-B deletes user-A highlight | typed 403/404 per §7.9 | ⬜ |
+| HIS-14 | Create conversation (via AI) | AI-01 creates conversation | appears in `GET $B/conversations` | ⬜ |
+| HIS-15 | Conversation list search | `GET $B/conversations?search=keyword` | ILIKE match over title (§9.2-style search per §7.1) | ⬜ |
+| HIS-16 | Messages pagination | `GET $B/conversations/{id}/messages?page=1&page_size=20` | `200`; only owner's messages | ⬜ |
+| HIS-17 | Rename conversation (BE-26) | `PATCH $B/conversations/{id}` `{title}` | `200`; version+1 | ⬜ |
+| HIS-18 | Delete streaming conversation | `DELETE $B/conversations/{id}` while stream active | `409 CONVERSATION_BUSY` (must stop stream first) | ⬜ |
+| HIS-19 | Delete conversation | `DELETE $B/conversations/{id}` | `204`; tombstone; excluded from list + sync | ⬜ |
+| HIS-20 | Bulk delete (BE-26) | `DELETE $B/conversations` | `200` with per-row summary; rows in active streams skipped | ⬜ |
+
+## G8 — Multi-Device Sync (Feature J)
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| SYN-01 | Initial full pull | `POST $B/sync/pull` `{cursor:null, limit:100}` | `200`; rows + `next_cursor`/`has_more`; checkpoint on final page | ⬜ |
+| SYN-02 | Paged pull | follow `next_cursor` until `has_more:false` | each page ≤ limit; ordered by (updated_at, entity_type, id) | ⬜ |
+| SYN-03 | Incremental pull | write a new row, pull with stored checkpoint | only the delta returned | ⬜ |
+| SYN-04 | Malformed cursor | `cursor:"@@@bad@@"` | `400 INVALID_SYNC_CURSOR` | ⬜ |
+| SYN-05 | Foreign-user cursor | user-B uses user-A cursor | `400 INVALID_SYNC_CURSOR` (tenant binding; indistinguishable from malformed) | ⬜ |
+| SYN-06 | Expired cursor (410) | cursor anchor older than 30 days (manual DB tweak) | `410 CURSOR_EXPIRED` + `requires_full_sync:true` | ⬜ |
+| SYN-07 | Push happy (BE-23 semantics) | push settings `update` mutation with correct `base_version` | `200`; applied; settings `version` bumped | ⬜ |
+| SYN-08 | Push create + duplicate create | push `create` for new entity, repeat same `entity_id` | first applied; repeat `409 SYNC_CONFLICT` | ⬜ |
+| SYN-09 | Push stale version | `base_version` behind server | `409 SYNC_CONFLICT` (kept distinct from SETTINGS_VERSION_CONFLICT per BE-32) | ⬜ |
+| SYN-10 | Push pair check (BE-32) | settings mutation `{"default_provider":"openai","default_model":"bogus-model"}` | `400 INVALID_PROVIDER_MODEL_PAIR` `field="default_model"` via shared helper | ⬜ |
+| SYN-11 | Push create without base_version | `create` mutation, no base_version | applied (BE-23/32 semantics), idempotent on repeat | ⬜ |
+| SYN-12 | Batch limit 100 (BE-31) | 101 mutations in one push | `422 VALIDATION_ERROR` (schema cap) | ⬜ |
+| SYN-13 | Payload size cap 256 KB (BE-31) | oversized serialized batch | documented rejection per §8.3 | ⬜ |
+| SYN-14 | Push atomicity | batch with one invalid mutation | whole batch rejected; no partial writes (DB check) | ⬜ |
+| SYN-15 | Tombstones in pull | delete a conversation, pull | tombstone delivered (30-day retention) so devices delete locally | ⬜ |
+
+## G9 — Admin Telemetry & Management (role `admin`)
+
+**Setup**: `$ADMIN` from OPS-01; a moderator target user.
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| ADM-01 | Non-admin rejected | `GET $B/admin/telemetry` with `$T` (user role) | `403 FORBIDDEN_RESOURCE` | ⬜ |
+| ADM-02 | Telemetry timeframe | `GET $B/admin/telemetry?timeframe=24h` (also 7d/30d) | `200`; minute buckets, provider split, per-status error counters (`errors_429/401/...`) | ⬜ |
+| ADM-03 | Telemetry bad timeframe | `?timeframe=1h` | `422 VALIDATION_ERROR` | ⬜ |
+| ADM-04 | Telemetry reflects real traffic | after a 429 burst (INF-11) | `errors_429` counter incremented; content-free metrics only | ⬜ |
+| ADM-05 | User list + search | `GET $B/admin/users?page=1&page_size=50&status=active&search=<term>` | `200`; wildcard-safe ILIKE search over email/full_name | ⬜ |
+| ADM-06 | Send reset link | `POST $B/admin/users/{id}/send-reset-link` | `200` neutral; per-email cap applies (§10.3); audit-logged | ⬜ |
+| ADM-07 | Suspend user | `PATCH $B/admin/users/{id}/status` `{"status":"suspended"}` | `200`; user's refresh → `401 USER_SUSPENDED` | ⬜ |
+| ADM-08 | Ban user | status=banned | login blocked with typed error; sessions revoked | ⬜ |
+| ADM-09 | Reactivate | status=active | login works again | ⬜ |
+| ADM-10 | Cannot modify self | admin PATCHes own status | `400 CANNOT_MODIFY_SELF_STATUS` | ⬜ |
+| ADM-11 | Last-admin lockout (BE-27) | with only ONE admin, suspend/ban that admin | `400 LAST_ADMIN_LOCKOUT` | ⬜ |
+| ADM-12 | Admin moderates admin | second admin suspends the first | allowed (moderating other admins is allowed) | ⬜ |
+| ADM-13 | Unknown user status | PATCH random uuid | `404 USER_NOT_FOUND` | ⬜ |
+| ADM-14 | Feedback review | `GET $B/admin/feedback?page=1` | `200`; submitted feedback visible incl. report_reason/comment | ⬜ |
+| ADM-15 | Audit trail (BE-27) | perform ADM-06/07 then `GET $B/admin/audit-logs` | moderation + reset-link actions logged (actor, target, action); old rows purgeable via OPS-03 | ⬜ |
+
+## G10 — Security Cross-cutting (endpoints.md §10)
+
+| ID | Scenario | Steps | Expected | Status |
+|---|---|---|---|---|
+| SEC-01 | Brute-force throttle | 20+ rapid failed logins from same IP (default limits) | uniform `401 INVALID_CREDENTIALS` bodies; `429` once bucket exhausted; never permanent lockout | ⬜ |
+| SEC-02 | Enumeration uniformity | compare bodies of AUTH-09/AUTH-10, AUTH-15 (known vs unknown), AUTH-30 | byte-identical bodies (timing-padded for forgot-password) | ⬜ |
+| SEC-03 | Token hash-at-rest | inspect `email_verification_tokens` / `password_reset_tokens` rows | only SHA-256 digests; plaintext only in the (DB-read) link flow | ⬜ |
+| SEC-04 | Token TTLs | verification 24h, reset 30 min (row `expires_at`) | values match ADR-021; expired → distinct 400 codes (AUTH-14/33) | ⬜ |
+| SEC-05 | No token leakage in logs | grep server log around AUTH-11/32 | no plaintext verification/reset tokens in logs (FR-OPS-03) | ⬜ |
+| SEC-06 | CSRF inapplicability | confirm no `Set-Cookie` auth on any login/OAuth response | no auth cookies → classic CSRF N/A (§10.5) | ⬜ |
+| SEC-07 | OAuth unverified-email no-link | OAUTH-04 path | unverified provider email never auto-links | ⬜ |
+| SEC-08 | SSRF surface | send `provider:"http://169.254.169.254"` to KEY-05 path | `400 UNSUPPORTED_PROVIDER`; no server-side fetch of user URLs (§10.7) | ⬜ |
+| SEC-09 | Validate-endpoint oracle | spam `/api-keys/{provider}/validate` with random keys | only `valid true/false` or the two documented codes; API-bucket throttled | ⬜ |
+| SEC-10 | Log hygiene | grep logs for user content (page text, keys) during a G5 pass | no sensitive content/keys in logs (FR-OPS-03) | ⬜ |
+
+## How to run a session
+
+1. Pick one group; ensure its Setup block; run cases top-to-bottom.
+2. Record `✅/❌/SKIP` + request-ID for anything not ✅; fill the Status Summary row.
+3. A FAIL → reproduce with its request-ID in the log → investigate; fixes ship as their own PR (contract docs are authoritative, never re-guessed).
+
+
