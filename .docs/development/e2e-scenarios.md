@@ -73,8 +73,8 @@ never receives raw pointer events — only the aggregated signals above.
 | G1 Auth & Session | 35 | 33 | 0 | 1 | AUTH-34 SKIP (needs real OAuth); AUTH-31: shared 3/hour bucket |
 | G2 OAuth | | | | | |
 | G3 Users & Settings | 25 | 20 | 1 | 4 | USR-03 FAIL = email-change grace bug (own PR); USR-18/21/22/23 deferred to G5/G6/G7 |
-| G4 BYOK Vault | 9 | 4 | 0 | 5 | KEY-01/02/04/05/09 need the user's real key (POST pings provider) |
-| G5 AI & Privacy | | | | | |
+| G4 BYOK Vault | 9 | 8 | 0 | 1 | KEY-05 PASS with the real Gemini key; KEY-09 SKIP nuance (bogus keys never stored — FR-KEY-03) |
+| G5 AI & Privacy | 34 | 20 | 0 | 2 | Real Gemini streams (explain/chat/translate, proactive, dedup, dismiss, feedback, usage); AI-02/05/13/16/17/27/31/33/34 pending |
 | G6 Quiz | | | | | |
 | G7 History/Highlights/Conversations | | | | | |
 | G8 Sync | | | | | |
@@ -180,10 +180,10 @@ never receives raw pointer events — only the aggregated signals above.
 | USR-12 | Settings unsupported language | PATCH `{"ui_language":"xx"}` | `400 UNSUPPORTED_LANGUAGE` `field="ui_language"` (ui_language accepts only `vi`/`en`; target_language accepts the 8 translation languages) | ✅ `17ebfcb9` |
 | USR-13 | Privacy mode toggle | PATCH `{"privacy_mode_enabled":true}` then read | `200`; persisted; sync-carried (FR-CFG-06) | ✅ `56334556` |
 | USR-14 | Personalization consent gate | PATCH `{"personalization_consent":false}`; then AI-18 proactive | proactive returns `has_suggestion:false` without LLM call (ADR-017) | ✅ `cc70d359` |
-| USR-15 | Provider/model pair valid | PATCH `{"default_provider":"openai","default_model":"gpt-4o"}` (whitelist per BE-31) | `200`; pair stored | ✅ `bc05f49f` |
+| USR-15 | Provider/model pair valid | PATCH `{"default_provider":"gemini","default_model":"gemini-3.5-flash-lite"}` (after PR #45 whitelist) | `200`; pair stored and used by streams | ✅ `1e225639` |
 | USR-16 | Provider/model pair invalid (BE-32) | PATCH `{"default_provider":"openai","default_model":"bogus-model"}` | `400 INVALID_PROVIDER_MODEL_PAIR` `field="default_model"`; version NOT incremented (no write) | ✅ `1261cf8b` |
 | USR-17 | Provider switch resets model | PATCH only `{"default_provider":"gemini"}` | `200`; model auto-reset to provider default | ✅ `60b2f92b` |
-| USR-18 | Usage after AI calls (BE-20) | run AI-01, then `GET $B/users/me/usage?period=day` | `200`; per-day per-provider request+token counts reflect the calls (may under-count cancelled streams) | DEFER → G5 |
+| USR-18 | Usage after AI calls (BE-20) | 4 real streams, then `GET /users/me/usage?period=day` | per-day per-(provider,model) `request_count:4`, `input_tokens:776`, `output_tokens:702` | ✅ `23e2b2e0` |
 | USR-19 | Usage period params | `?period=month&from=<yyyy-mm-01>&to=<yyyy-mm-28>` | `200`; month aggregation; invalid dates → `422 VALIDATION_ERROR` | ✅ `100e9b69` (shape+422; no AI traffic yet) |
 | USR-20 | GDPR export | `GET $B/users/me/export` with `$H` | `200`; JSON bundle attachment headers (`Content-Disposition`); contains only LIVE rows (no tombstones) | ✅ `473c274f` |
 | USR-21 | Export excludes deleted data | delete a conversation (HIS-14), re-export | deleted row absent from bundle | DEFER → G7 |
@@ -196,15 +196,15 @@ never receives raw pointer events — only the aggregated signals above.
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| KEY-01 | Store key | `POST $B/api-keys` `{"provider":"openai","api_key":"sk-real-..."}` | `201`; key never returned in any response; note: POST pings the provider first (FR-KEY-03) | SKIP (needs real key) |
-| KEY-02 | Key encrypted at rest | `SELECT encrypted_key FROM user_api_keys` | starts `v1:`; plaintext absent | SKIP (needs real key) |
+| KEY-01 | Store key | `POST $B/api-keys` `{"provider":"gemini","api_key":"AQ...."}` | `201`; response carries only `key_hint` (never the key); POST pings the provider first (FR-KEY-03) | ✅ `d36a1590` |
+| KEY-02 | Key encrypted at rest | `SELECT encrypted_key FROM user_api_keys` | starts `v1:`; plaintext absent from ciphertext | ✅ |
 | KEY-03 | List masks key | `GET $B/api-keys` | `200`; provider list w/ masked/absent key material | ✅ `f7d0e51f` (empty list shape) |
-| KEY-04 | Replace existing key | POST again same provider | replaces active key (FR-KEY-02); old ciphertext replaced | SKIP (needs real key) |
-| KEY-05 | Validate key | `POST $B/api-keys/openai/validate` | `200` `{valid:true}` for a good key; `400 KEY_VALIDATION_FAILED` for a provider-rejected key; `502 UPSTREAM_AI_ERROR` when unreachable | SKIP (needs real key) |
+| KEY-04 | Replace existing key | POST again same provider | UPSERT replaces atomically (`201`), still exactly one active row | ✅ `cbd1d5da` |
+| KEY-05 | Validate key | `POST $B/api-keys/gemini/validate` | `200` `{valid:true, message:"Key validated successfully"}` for the real key | ✅ `0e49a878` |
 | KEY-06 | Invalid key rejected at POST | POST bogus `sk-...` key | `400 KEY_VALIDATION_FAILED` (upsert is validation-gated, FR-KEY-03 — a bad key is never stored); existing key (none) intact | ✅ `1b039126` |
 | KEY-07 | Unsupported provider | POST `{"provider":"unknown"}` | `400 UNSUPPORTED_PROVIDER` | ✅ `a5dfa8e3` |
-| KEY-08 | Delete key + default reset | set default_provider=openai (USR-15), `DELETE $B/api-keys/openai` | no key → `404 API_KEY_NOT_FOUND` (delete path); happy delete + `default_provider` → NULL verified once KEY-01 runs | ✅ `2835da69` (404 path) |
-| KEY-09 | One active key per provider | attempt duplicate POST for a provider already keyed | UPSERT replaces (validation-gated, last-write-wins, no 409 — §4.2 sync note) | SKIP (needs real key) |
+| KEY-08 | Delete key + default reset | `DELETE $B/api-keys/{provider}` | no key → `404 API_KEY_NOT_FOUND`; happy delete + `default_provider` → NULL reset verified in a later session | ✅ `2835da69` (404 path) |
+| KEY-09 | One active key per provider | duplicate POST same provider | UPSERT last-write-wins (no 409, §4.2); list shows exactly one gemini row | ✅ |
 
 ## G5 — AI Streaming, Proactive & Privacy (Features E, G, H)
 
@@ -212,38 +212,38 @@ never receives raw pointer events — only the aggregated signals above.
 
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
-| AI-01 | Stream explain (happy) | `POST $B/ai/stream` full body: task=explain, tab_id, page_url, page_title, selected_text, page_content, content_type | `200` SSE; `token` events then terminal event; response saved (conversation + messages) | ⬜ |
+| AI-01 | Stream explain (happy) | real Gemini key, task=explain, SSE | `200` SSE; `event: start` (conversation_id, message_id) → `event: token` frames → `event: done` (`finish_reason:stop`, provider/model/total_tokens); response persisted (conversation + user/assistant messages) | ✅ `69105477` |
 | AI-02 | Stream summarize | task=summarize, page_content only | SSE completes; summary persisted | ⬜ |
-| AI-03 | Stream translate + per-request language | task=translate, `target_language":"vi"` override | tokens are Vietnamese; stored setting NOT modified | ⬜ |
-| AI-04 | Translate unsupported language | `target_language":"xx"` | `400 UNSUPPORTED_LANGUAGE` before dispatch | ⬜ |
+| AI-03 | Stream translate + per-request language | task=translate, `target_language:"vi"` | Vietnamese tokens; stored setting NOT modified | ✅ `346996fa` |
+| AI-04 | Translate unsupported language | `target_language":"xx"` | `400 UNSUPPORTED_LANGUAGE` before dispatch | ✅ `3ecd93e1` |
 | AI-05 | Stream simplify | task=simplify with page_content | SSE completes | ⬜ |
-| AI-06 | Stream chat + conversation continuation | create conversation via AI-01, re-call with `conversation_id` + matching `reading_session_id`/`tab_id` | context continued; message history grows | ⬜ |
-| AI-07 | Missing task input | task=summarize with empty page_content + selected_text | `422 UNREPRESENTATIVE_SOURCE` | ⬜ |
-| AI-08 | No active key | fresh account without key | `400 NO_ACTIVE_API_KEY` | ⬜ |
-| AI-09 | Invalid stored key | store bogus key, stream | typed upstream failure (`401/502` per §5.2 error mapping) | ⬜ |
-| AI-10 | Conversation owner isolation | user-B calls stream with user-A conversation_id | typed ownership error (403/404 per §5.2) | ⬜ |
-| AI-11 | Tab context mismatch | existing conversation, different `reading_session_id` | `400 TAB_CONTEXT_MISMATCH` before writes/lease | ⬜ |
+| AI-06 | Stream chat + conversation continuation | bind conversation to a reading session, then resume with `conversation_id` + matching `reading_session_id` | context continued; new assistant message appended. Note: unbound conversation → `400 TAB_CONTEXT_MISMATCH` ("Explicitly bind this reading session before continuing") | ✅ `0944d947` |
+| AI-07 | Missing task input | summarize with empty page_content + selected_text | empty-everything → `422 VALIDATION_ERROR` (schema model_validator, field null); summarize with ONLY `user_prompt` → `422 UNREPRESENTATIVE_SOURCE` | ✅ `2fbd4f0e` / `c80c5d8a` |
+| AI-08 | No active key | fresh verified account without key, stream | `400 NO_ACTIVE_API_KEY` | ✅ `1e391cfd` |
+| AI-09 | Invalid stored key | stream with a bad stored key | SKIP — bogus keys are rejected at POST (FR-KEY-03 validation gate, KEY-06); the stream-level invalid-key path needs a key that passes ping but fails generation | SKIP |
+| AI-10 | Conversation owner isolation | stream with foreign/nonexistent conversation_id | `404 CONVERSATION_NOT_FOUND` | ✅ `bdf7a04e` |
+| AI-11 | Tab context mismatch | existing bound conversation, different `reading_session_id` | `400 TAB_CONTEXT_MISMATCH` before writes/lease | ✅ `b912bb8f` |
 | AI-12 | Cleared-history exemption | anonymize history (`DELETE /reading/history`), resume conversation with `page_url` | allowed despite URL (page_url NULL row) | ⬜ |
 | AI-13 | 2-streams admission limit | open 2 streams same user, then 3rd | 3rd → `429 STREAM_CONCURRENCY_EXCEEDED` + `Retry-After: 30` | ⬜ |
-| AI-14 | page_content 100 KB cap | 102,401-byte page_content | `422 VALIDATION_ERROR` at boundary | ⬜ |
-| AI-15 | selected_text 10 KB cap | 10,001-byte selected_text | `422 VALIDATION_ERROR` | ⬜ |
+| AI-14 | page_content 100 KB cap | 102,401-byte page_content | `422 VALIDATION_ERROR` at boundary | ✅ `22e59cdb` |
+| AI-15 | selected_text 10 KB cap | 10,001-byte selected_text | `422 VALIDATION_ERROR` | ✅ `ea996568` |
 | AI-16 | Client disconnect mid-stream | start stream, abort connection after first token | server cancels; partial usage may under-count (§3.6 caveat); no orphan lock | ⬜ |
 | AI-17 | SSE heartbeat on idle stream | hold a stream open through a slow provider | `comment` heartbeat frames ~8s keep connection alive | ⬜ |
-| AI-18 | Proactive suggest (happy) | `POST $B/ai/proactive-suggest` `{page_url, paragraph_text, dwell_time_seconds:25, bypass_protection:false}` | `200`; `has_suggestion:true` + suggestion_type/suggested_action; insight MAY appear (BE-24) | ⬜ |
-| AI-19 | Proactive dwell bound | `dwell_time_seconds:3601` | `422 VALIDATION_ERROR` `field="dwell_time_seconds"`, no LLM dispatch | ⬜ |
-| AI-20 | Proactive dedup TTL (BE-23) | repeat AI-18 same paragraph within 300 s | immediate `has_suggestion:false`, NO LLM call (no usage change) | ⬜ |
-| AI-21 | Proactive insight cap + dismissal (BE-24) | exhaust 2 insights/day/domain; `POST $B/ai/proactive/dismiss` `{page_url}` → `204`; suggest again | insight field omitted for 24h; plain hint still works | ⬜ |
-| AI-22 | Proactive privacy-blocked domain | blacklisted domain in page_url | `400 DOMAIN_BLOCKED_BY_PRIVACY` | ⬜ |
-| AI-23 | check-sensitive happy | `POST $B/ai/check-sensitive` `{"text":"My email is a@b.com"}` | `200`; `is_sensitive:true`, detected_types, redacted_preview ≤500, `blocked_by_policy` | ⬜ |
-| AI-24 | check-sensitive clean text | innocuous text | `is_sensitive:false`, empty types | ⬜ |
-| AI-25 | check-sensitive empty text | `{"text":"   "}` | **current behavior**: `200` with empty result (contract 422 planned — record actual) | ⬜ |
+| AI-18 | Proactive suggest (happy) | real key, dwell 25s | `200`; `has_suggestion:true`, `suggestion_type:"key_concept"` + hint text | ✅ `823fbc4b` |
+| AI-19 | Proactive dwell bound | `dwell_time_seconds:3601` | `422 VALIDATION_ERROR` `field="dwell_time_seconds"`, no LLM dispatch | ✅ `e93518bf` |
+| AI-20 | Proactive dedup TTL (BE-23) | repeat same paragraph within 300 s | immediate `has_suggestion:false`, no LLM call | ✅ `65d2fa8d` |
+| AI-21 | Proactive insight cap + dismissal (BE-24) | `POST /ai/proactive/dismiss` `{page_url}` | `204`; insight suppressed 24h (dedup already consumed the insight for this paragraph) | ✅ `61414c6b` (dismiss path; cap-exhaustion deferred) |
+| AI-22 | Proactive privacy-blocked domain | blacklisted domain in page_url | `400 DOMAIN_BLOCKED_BY_PRIVACY` | ✅ `a89872c0` |
+| AI-23 | check-sensitive happy | `POST $B/ai/check-sensitive` `{"text":"My email is a@b.com"}` | `200`; `is_sensitive:true`, detected_types, redacted_preview ≤500, `blocked_by_policy` | ✅ `1254dfe5` |
+| AI-24 | check-sensitive clean text | innocuous text | `is_sensitive:false`, empty types | ✅ `f616af2b` |
+| AI-25 | check-sensitive empty text | `{"text":"   "}` | **current behavior**: `200` with empty result (contract 422 planned — record actual) | ✅ `fff1047e` (200 empty result — documented actual) |
 | AI-26 | check-sensitive not stored | run AI-23, then export (USR-20) | inspected text absent from export (no persistence) | ⬜ |
 | AI-27 | Privacy mode ephemeral stream | privacy_mode on, stream | no conversation/message rows written; flow works | ⬜ |
-| AI-28 | Feedback submit | `POST $B/ai/feedback` `{message_id:<from AI-01>, rating:"unhelpful", report_reason:"inaccurate", comment:"..."}` | `201` | ⬜ |
-| AI-29 | Feedback duplicate update | repeat AI-28 same message, different reason | update (not duplicate row); latest wins | ⬜ |
-| AI-30 | Feedback anti-enumeration | feedback for other user's message_id / random uuid | `404 MESSAGE_NOT_FOUND` both | ⬜ |
+| AI-28 | Feedback submit | real message_id, rating=helpful | `201` feedback row | ✅ `5dc570d7` |
+| AI-29 | Feedback duplicate update | same message, rating=unhelpful + report_reason | update in place (latest wins), no duplicate row | ✅ `6796e66b` |
+| AI-30 | Feedback anti-enumeration | feedback for other user's message_id / random uuid | `404 MESSAGE_NOT_FOUND` both | ✅ `717e991d` (404 uniform) |
 | AI-31 | Feedback ephemeral message | feedback referencing privacy-mode message id | typed 404 per §5.4 (ephemeral never persisted) | ⬜ |
-| AI-32 | Bind conversation to session | `POST $B/ai/conversations/{id}/bind` `{reading_session_id, page_url}` | `200`; conversation bound | ⬜ |
+| AI-32 | Bind conversation to session | `POST /ai/conversations/{id}/bind` `{reading_session_id, page_url}` | `200` echo of ids; unblocks continuation | ✅ `06102eb5` |
 | AI-33 | Bind while streaming elsewhere | hold stream on conversation, bind from "other tab" | `409 CONVERSATION_BUSY` | ⬜ |
 | AI-34 | Mid-stream key invalidation | delete provider key while a stream runs | stream completes or maps to mid-stream `403 UPSTREAM_KEY_INVALID` per §5.2 | ⬜ |
 
