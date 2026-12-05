@@ -1,6 +1,17 @@
 # Authentication Flow
 
-## 1. Overview
+> **Luồng hiện tại (2026-12-05): User ID only.** `DEV_USER_ID_AUTH_ENABLED=true` là mặc định trong cấu hình development. API nghiệp vụ chỉ nhận `X-User-ID: <UUID user active>`; không fallback sang Bearer. Các route `/api/v1/auth/*` (login/register/OAuth/refresh/logout/verify/reset) không được đăng ký trong chế độ này. Swagger dùng header X-User-ID, không có nút Bearer cho các API này. JWT secret không bắt buộc khi dùng luồng mới. Mã JWT/OAuth cũ được giữ để rollback: đặt flag false, cấu hình JWT secret rồi restart. Chế độ User ID vẫn chỉ dành cho local development.
+
+
+## 0. Active User-ID flow
+
+1. Người dùng mới gọi `POST /api/v1/profiles` với tên hiển thị; server tạo user + settings và trả UUID. CLI `python -m app.cli.create_dev_user` vẫn dùng được cho seed/khôi phục cũ. Tên trùng không mở tài khoản đã có. Extension nhớ UUID + backend trong trusted chrome.storage.local, không tạo token/refresh.
+2. Extension gửi `X-User-ID` trên mọi request nghiệp vụ, kể cả SSE handshake.
+3. `get_user_by_id` kiểm tra UUID, user tồn tại và trạng thái active; thiếu/sai/không tồn tại trả 401, suspended/banned trả `401 USER_SUSPENDED`. Không có token/session auth được tạo.
+4. AI/quiz revalidate account dưới user lock; limiter dùng user ID. Tab binding và kiểm tra owner dữ liệu vẫn giữ nguyên.
+5. Các mục JWT/OAuth bên dưới là **luồng legacy không hoạt động khi flag true**. `get_user_from_jwt` và auth router chỉ được chọn lại nếu flag false lúc startup.
+
+## 1. Legacy overview
 ReadHead-BE supports three login methods:
 1. **Email & Password** (with salted bcrypt hashing)
 2. **Google OAuth2** (using Google Identity token verification or web flow)

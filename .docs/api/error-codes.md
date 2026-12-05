@@ -132,3 +132,11 @@ A summary of how the client should react to each error group. Codes within a gro
 | **Malformed sync/quiz input** (`400`/`422`) | `VALIDATION_ERROR`, `INVALID_JSON`, `INVALID_SYNC_CURSOR`, `INVALID_SYNC_MUTATION`, `INVALID_ANSWER_SET`, `UNSUPPORTED_PROVIDER`, `UNSUPPORTED_MODEL`, `UNSUPPORTED_LANGUAGE`, `INVALID_PROVIDER_MODEL_PAIR`, `NO_PASSWORD_SET`, `TAB_CONTEXT_MISMATCH`, `QUIZ_ALREADY_SUBMITTED` | Fix the request client-side using the `field` attribution (bad cursor → reset to full pull; bad mutation → fix or drop the element and resubmit the batch; bad answer set → re-render the quiz). No retry without a user-visible correction. `NO_PASSWORD_SET` → route to the admin reset-link flow (§9.5). `QUIZ_ALREADY_SUBMITTED`: do not retry — submitted quizzes cannot be retaken; offer generating a new quiz. |
 | **Admin moderation** (`400`) | `CANNOT_MODIFY_SELF_STATUS`, `LAST_ADMIN_LOCKOUT` | Do not retry — the action is rejected by policy (administrators cannot change their own status, nor lock out the last active administrator). Surface the policy explanation; another administrator must act (a second active admin must exist for `LAST_ADMIN_LOCKOUT` to clear). |
 | **Server & degradation** (`5xx`) | `INTERNAL_SERVER_ERROR`, `DATABASE_ERROR`, `ENCRYPTION_ERROR`, `PERSISTENCE_FAILED`, `SERVICE_DEGRADED`, `DEPENDENCY_UNHEALTHY`, `REFRESH_TEMPORARILY_UNAVAILABLE` | Preserve local state/drafts. Retry idempotent reads after a delay. `PERSISTENCE_FAILED`: keep the text in UI memory ("Not saved") and offer copying — no retry-save exists. `REFRESH_TEMPORARILY_UNAVAILABLE`: retry refresh at most twice (`Retry-After: 1`), then require explicit sign-in. `SERVICE_DEGRADED` (`Retry-After` present): retry later; the feature is temporarily unavailable, data is not lost. |
+
+## Named profile onboarding
+
+| Code | HTTP | Status | Meaning |
+|---|---|---|---|
+| PROFILE_ID_CONFLICT | 409 | Live | Setup UUID is already associated with another/non-active profile; no role/status/name is changed and no account is attached. Preserve the form and start a fresh setup ID for a new profile. |
+
+`POST /profiles` also uses shared `VALIDATION_ERROR` (422), `RATE_LIMIT_EXCEEDED` (429) and `NOT_FOUND` (404 when disabled). No automatic POST retry is implied.

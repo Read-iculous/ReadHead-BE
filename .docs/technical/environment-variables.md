@@ -6,11 +6,12 @@ All environment variables are loaded and validated at startup using Pydantic Set
 | Variable Name | Required | Default Value | Description |
 |---|---|---|---|
 | `ENVIRONMENT` | No | `development` | Environment mode (`development`, `staging`, `production`) |
+| `DEV_USER_ID_AUTH_ENABLED` | No | `true` | User-ID-only mode; disables JWT fallback and /auth routes. Development only. Set false + restart to restore legacy JWT |
 | `DEBUG` | No | `false` | Enables verbose logging and exception stack traces |
 | `PORT` | No | `8000` | Port for the Uvicorn server |
 | `DATABASE_URL` | **Yes** | — | Async PostgreSQL connection string: `postgresql+asyncpg://user:pass@localhost:5432/readhead` |
 | `REDIS_URL` | No | `redis://localhost:6379/0` | Redis connection URL for rate limiting, token blacklist & cache |
-| `JWT_SECRET_KEY` | **Yes** | — | High-entropy secret key used to sign Access and Refresh JWTs |
+| `JWT_SECRET_KEY` | Only for legacy JWT mode | empty | Required strong signing secret when DEV_USER_ID_AUTH_ENABLED=false; unused in User-ID mode |
 | `JWT_ALGORITHM` | No | `HS256` | JWT signing algorithm |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | No | `15` | Lifespan of Access Tokens (default: 15 minutes) |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | No | `30` | Lifespan of Refresh Tokens (default: 30 days) |

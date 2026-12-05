@@ -9,7 +9,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import Float, func, select
 
 from app.core import redis
-from app.core.auth import Principal
+from app.core.auth import Principal, revalidate_principal
 from app.core.database import transaction
 from app.core.exceptions import AppException
 from app.core.security import utcnow
@@ -58,9 +58,7 @@ async def generate(principal: Principal, data: QuizGenerateRequest) -> dict:
     async with transaction() as db:
         # Every cache write shares deletion's user lock, including initially private requests.
         await lock_user(db, principal.user_id)
-        from app.services.auth_service import checked_session
-
-        await checked_session(db, principal.user_id, principal.session_id, False)
+        await revalidate_principal(db, principal)
         if private or (await settings_for(db, principal.user_id)).privacy_mode_enabled:
             if not await redis.cache_private_quiz(
                 str(principal.user_id),
