@@ -47,14 +47,22 @@ from app.services.common import USER_FIELDS, lock_user, sync_stamp
 DUMMY_HASH = hash_password("unavailable-account-password")
 
 
-async def _create_verification_token(db: AsyncSession, user_id: UUID) -> str:
-    """Persist one hashed verification token; return the plaintext link value."""
+async def _create_verification_token(
+    db: AsyncSession, user_id: UUID, pending_email: str | None = None
+) -> str:
+    """Persist one hashed verification token; return the plaintext link value.
+
+    `pending_email` is NULL for registration verification and set for the
+    pending address of an email change (§3.5) so superseded links (§2.11) can
+    be told apart from the live one.
+    """
     cfg = get_settings()
     plaintext = secrets.token_urlsafe(32)
     db.add(
         EmailVerificationToken(
             user_id=user_id,
             token_hash=token_hash(plaintext),
+            pending_email=pending_email,
             expires_at=utcnow() + timedelta(hours=cfg.verification_token_ttl_hours),
         )
     )
@@ -146,8 +154,11 @@ async def login(data: UserLoginRequest, device: str | None) -> dict:
             raise AppException(
                 401, "INVALID_CREDENTIALS", "Incorrect email or password"
             )
-        if not user.is_verified:
-            # Mandatory verification gate (§2.7): no auth_sessions row is created.
+        if not user.is_verified and user.pending_email is None:
+            # Mandatory verification gate (§2.7): no auth_sessions row is
+            # created. A user with an in-flight email change (§3.5) is exempt:
+            # only previously verified accounts can reach that state, and the
+            # OLD email remains the login identity during the grace period.
             raise AppException(
                 403,
                 "EMAIL_NOT_VERIFIED",
@@ -158,10 +169,16 @@ async def login(data: UserLoginRequest, device: str | None) -> dict:
 
 
 async def email_for_principal(principal: Principal) -> str | None:
-    """Resolve the authenticated caller's current address for resend (§2.7.1)."""
+    """Resolve the authenticated caller's current address for resend (§2.7.1).
+
+    While an email change is in flight (§3.5) verification is pending for the
+    NEW address, so resends target it.
+    """
     async with transaction() as db:
         user = await db.get(User, principal.user_id)
-        return user.email if user else None
+        if user is None:
+            return None
+        return user.pending_email or user.email
 
 
 async def verify_email(data: VerifyEmailRequest) -> dict:
@@ -199,7 +216,33 @@ async def verify_email(data: VerifyEmailRequest) -> dict:
                     "VERIFICATION_TOKEN_INVALID",
                     "Verification token is not recognized",
                 )
+            # Pending-state check (§2.11): a change-verification link only
+            # matches while its address is STILL the user's pending one; a
+            # superseded link becomes a neutral invalid token.
+            if row.pending_email != user.pending_email:
+                raise AppException(
+                    400,
+                    "VERIFICATION_TOKEN_INVALID",
+                    "Verification token is not recognized",
+                )
             row.used_at = utcnow()
+            if user.pending_email:
+                # §3.5: verification of the NEW address completes the change —
+                # the pending address replaces the login identity.
+                taken = await db.scalar(
+                    select(User.id).where(
+                        User.email == user.pending_email, User.id != user.id
+                    )
+                )
+                if taken:
+                    raise AppException(
+                        409,
+                        "EMAIL_ALREADY_EXISTS",
+                        "Email is already registered",
+                        "email",
+                    )
+                user.email = user.pending_email
+                user.pending_email = None
             user.is_verified = True
             return {
                 "data": {"verified": True},
@@ -223,14 +266,22 @@ async def resend_verification(data: VerifyEmailResendRequest) -> dict:
         }
     await enforce_email_budget(data.email, cfg.verification_resend_limit_per_hour)
     token = None
+    target = data.email.strip().casefold()
     async with transaction() as db:
         user = await db.scalar(
-            select(User).where(User.email == data.email.strip().casefold())
+            select(User).where(
+                (User.email == target) | (User.pending_email == target)
+            )
         )
         if user and not user.is_verified:
-            token = await _create_verification_token(db, user.id)
+            token = await _create_verification_token(
+                db, user.id, pending_email=user.pending_email
+            )
+            # §2.9: the resend goes to whichever address is current — the
+            # pending one while a change is in flight.
+            target = user.pending_email or user.email
     if token:
-        email_service.dispatch("verification", data.email, token)
+        email_service.dispatch("verification", target, token)
     return {
         "data": None,
         "message": "If that address can be verified, a new email has been sent.",

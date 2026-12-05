@@ -338,12 +338,18 @@ async def test_change_email_requires_password_and_reverification(
     assert duplicate.status_code == 409
     assert duplicate.json()["code"] == "EMAIL_ALREADY_EXISTS"
 
-    # The pending address is not verified, so login stays gated on it.
+    # Grace (§3.5): the OLD email remains the login identity while the change
+    # is pending; the NEW address is not an identity at all yet (uniform 401).
     gated = await system.http.post(
         "/api/v1/auth/login", json={"email": new_email, "password": account["password"]}
     )
-    assert gated.status_code == 403
-    assert gated.json()["code"] == "EMAIL_NOT_VERIFIED"
+    assert gated.status_code == 401
+    assert gated.json()["code"] == "INVALID_CREDENTIALS"
+    grace = await system.http.post(
+        "/api/v1/auth/login",
+        json={"email": account["email"], "password": account["password"]},
+    )
+    assert grace.status_code == 200
 
 
 @pytest.mark.asyncio

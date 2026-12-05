@@ -72,7 +72,7 @@ never receives raw pointer events — only the aggregated signals above.
 | G0b Ops/CLI | 4 | 4 | 0 | 0 | OPS-04 documented (drop+recreate steps exist; destructive run deferred) |
 | G1 Auth & Session | 35 | 33 | 0 | 1 | AUTH-34 SKIP (needs real OAuth); AUTH-31: shared 3/hour bucket |
 | G2 OAuth | | | | | |
-| G3 Users & Settings | 25 | 22 | 1 | 2 | USR-03 FAIL = email-change grace bug (own PR); USR-18/22/23 now PASS; USR-21 deferred to G7 |
+| G3 Users & Settings | 25 | 23 | 0 | 2 | USR-03 FIXED (pending_email grace, migration 0012); USR-18/22/23 now PASS; USR-21 deferred to G7 |
 | G4 BYOK Vault | 9 | 8 | 0 | 1 | KEY-05 PASS with the real Gemini key; KEY-09 SKIP nuance (bogus keys never stored — FR-KEY-03) |
 | G5 AI & Privacy | 34 | 32 | 0 | 2 | All real-key streams PASS (explain/summarize/translate/simplify/chat, concurrency 429, disconnect, busy 409, mid-stream key delete); AI-09 SKIP (bogus keys never stored); AI-17 mock-proven |
 | G6 Quiz | 18 | 17 | 0 | 1 | QUIZ-18 requires USR-07 first — PASS; QUIZ-04 keyless PASS; ephemeral Redis quiz (BE-32) PASS end-to-end |
@@ -168,7 +168,7 @@ never receives raw pointer events — only the aggregated signals above.
 |---|---|---|---|---|
 | USR-01 | Profile read | `GET $B/users/me` with `$H` | `200`; id/email/full_name/role/status/`is_verified:true`/`linked_accounts` | ✅ `82f82dd9` |
 | USR-02 | Profile name update | `PATCH $B/users/me` `{"full_name":"New Name"}` | `200`; name changed; version-free | ✅ |
-| USR-03 | Email change request | `PATCH $B/users/me` `{"email":"$EMAIL2","current_password":"$PASS"}` | `200`; `is_verified:false`, `verification_email_sent`; OLD email still logs in (grace) | ❌ `4186289c` — BUG: implementation swaps the email immediately; old-email login → `401 INVALID_CREDENTIALS`, new email gated unverified (contradicts §3.5/auth-flow §2.9 grace) |
+| USR-03 | Email change request | `PATCH $B/users/me` `{"email":"$EMAIL2","current_password":"$PASS"}` | `200`; `is_verified:false`, `verification_email_sent`; OLD email still logs in (grace) | ✅ `usr03-verify` (fix: `pending_email` design, migration 0012 — old email logs in during grace, new address is not an identity until verified, superseded links inert per §2.11) |
 | USR-04 | Email change completes after verification | verify new email (planted token), login with new email | login works with NEW email; old email no longer the identity | ✅ `3819c051` (works, but only because the swap is immediate — see USR-03 bug) |
 | USR-05 | Email change wrong password | PATCH with wrong `current_password` | `401 INVALID_CREDENTIALS`; email unchanged | ✅ |
 | USR-06 | Email change duplicate | PATCH to an existing email | `409 EMAIL_ALREADY_EXISTS` | ✅ `1d6ac289` |
