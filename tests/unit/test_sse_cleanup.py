@@ -19,6 +19,7 @@ class FakeResource:
     """Resource whose asynchronous cleanup cannot finish in a cancelled scope."""
 
     def __init__(self) -> None:
+        self.is_error = False
         self.closed = False
         self.entered = False
         self.choices = [SimpleNamespace(delta=SimpleNamespace(content="hello"))]

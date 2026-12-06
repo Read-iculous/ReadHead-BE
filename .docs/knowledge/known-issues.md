@@ -284,3 +284,7 @@ Regression source: `tests/integration/test_account_cache_url_refresh_errors.py`.
   - The backend adds a Redis TTL cache keyed `(user_id, paragraph_hash)` (SHA-256 of the normalized paragraph text) with a **TTL of 300 seconds (5 minutes)**. A cache hit returns `{has_suggestion: false}` **without calling the LLM**; the key is written only after a successfully generated suggestion, and upstream errors write nothing.
   - The cache lives only in Redis - never persisted to PostgreSQL, not part of `/sync`, no schema migration, and dedup is skipped silently during Redis degraded mode.
   - Canonical references: `.docs/api/endpoints.md` §5.3 (dedup spec), ADR-017 (decision record), BE-23 (implementation task; acceptance criteria include cache-hit-no-LLM assertions).
+
+## 2026-12-06 — unread provider error responses
+
+Fixed Gemini SSE HTTP errors previously causing httpx.ResponseNotRead during classification. Error bodies are buffered to at most 16 KiB before status normalization, and normalization also tolerates unread responses. Model rejection returns safe actionable guidance without echoing raw provider bodies/credential-bearing URLs. Terminal-frame text is retained; text arriving after finishReason remains ignored. Regression coverage: tests/unit/test_provider_response_errors.py. Backend CORS now accepts ngrok-skip-browser-warning for the documented ngrok free-endpoint warning page; it adds no authentication.

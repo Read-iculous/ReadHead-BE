@@ -10,19 +10,15 @@ from app.core.exceptions import AppException
 def _provider_message(exc: Exception) -> str:
     """Extract a bounded public message fragment from an upstream response."""
     response = getattr(exc, "response", None)
-    body = getattr(response, "text", None) or str(exc)
-    if not isinstance(body, str):
-        body = str(body)
+    # Streaming HTTP errors may have no buffered body. Never stringify the
+    # exception: SDK errors can contain request URLs and credentials.
     try:
-        parsed = getattr(response, "json", lambda: None)()
-        message = parsed.get("error", {}).get("message") if isinstance(
-            parsed, dict
-        ) else None
-        if message:
-            body = message
-    except Exception:  # noqa: BLE001 - provider bodies are best-effort
-        pass
-    return body[:300]
+        parsed = response.json() if response is not None else None
+        error = parsed.get("error") if isinstance(parsed, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        return message[:300] if isinstance(message, str) else ""
+    except (httpx.ResponseNotRead, ValueError, AttributeError):
+        return ""
 
 
 def provider_error(exc: Exception, midstream: bool = False) -> AppException:
@@ -65,7 +61,7 @@ def provider_error(exc: Exception, midstream: bool = False) -> AppException:
         return AppException(
             502,
             "UPSTREAM_AI_ERROR",
-            f"AI provider rejected the model: {_provider_message(exc)}",
+            "AI provider rejected the configured model; choose an available model in settings",
         )
     return AppException(
         502,
