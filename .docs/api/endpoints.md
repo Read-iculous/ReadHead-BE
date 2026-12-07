@@ -342,6 +342,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       "persona": "general",
       "dwell_tracking_enabled": true,
       "gaze_assist_enabled": false,
+      "presentation_mode": "bubble",
+      "auto_quiz_enabled": false,
       "accessibility_profile": {
         "dyslexia_font": true,
         "font_size_delta": 2,
@@ -359,7 +361,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-- **Status**: the `personalization_consent` field in this response is **Live since BE-23**; the `ui_language` field (column + enum validation) is **Live since BE-21**. The `persona`, `dwell_tracking_enabled` and `gaze_assist_enabled` fields are **Live since BE-35**.
+- **Status**: the `personalization_consent` field in this response is **Live since BE-23**; the `ui_language` field (column + enum validation) is **Live since BE-21**. The `persona`, `dwell_tracking_enabled` and `gaze_assist_enabled` fields are **Live since BE-35**. The `presentation_mode` and `auto_quiz_enabled` fields are **Live since BE-36**.
 
 ### 3.4 PATCH `/api/v1/users/me/settings`
 - **Description**: Update user preferences or accessibility settings. Requires optimistic version lock.
@@ -382,6 +384,10 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - `dwell_tracking_enabled` (default `true`): user-facing switch for the client-side local dwell-time heuristic feeding proactive suggestions (Feature G). Privacy Mode and the domain blacklist still apply on top of it.
   - `gaze_assist_enabled` (default `false`): reserved for the planned client-side ONNX gaze tracking (ADR-18, GZ-001..009); no behavioral effect while the feature is unshipped.
   - `proactive_assistance_enabled` (existing, Feature G) stays independent — turning one assist off never turns the others off.
+- **Spec v2 fields (BE-36, Live)**: two extension-surface preferences from the FE Spec v2 (FE gap register **GAP-08**, owner decision 2026-12-07 — the BE owns the fields, so the FE can stop treating them as device-local):
+  - `presentation_mode` — which surface hosts the extension chat: `bubble` (default, in-page floating bubble) or `side_panel` (Chrome side panel). Any other value returns `422 VALIDATION_ERROR` with `field="presentation_mode"`; the DB CHECK constraint mirrors the enum.
+  - `auto_quiz_enabled` (default `false`): automatic quiz generation during reading. The FE keeps it opt-in.
+  - Both are persisted and synced like any other settings field: PATCH omitting them leaves stored values unchanged, and `/sync` push/pull round-trips them (§8.2).
 - Domain blacklist matching normalizes hosts and patterns to IDNA and strips the DNS root dot after conversion. Unicode root-dot forms U+3002 / U+FF0E / U+FF61 cannot bypass a blocked hostname; wildcard semantics are preserved. `blacklisted_domains` accepts at most **100 entries**, each a hostname pattern of at most 255 characters without `/` or `:` — violations return `422 VALIDATION_ERROR`.
 - **Status**: the `400 UNSUPPORTED_LANGUAGE` validation for `ui_language`/`target_language` is **Live since BE-21**. The `409 SETTINGS_VERSION_CONFLICT` and `400 INVALID_PROVIDER_MODEL_PAIR` codes are **Live since BE-32** (2026-12-04); the pair check is enforced inside the shared PATCH/sync normalization helper, so sync push `settings` mutations carry the same `400 INVALID_PROVIDER_MODEL_PAIR` while version conflicts on sync push remain `409 SYNC_CONFLICT`.
 - **Error codes**: `409 SETTINGS_VERSION_CONFLICT` (stale `version`), `400 INVALID_PROVIDER_MODEL_PAIR` (`default_model` not in `default_provider`'s set), `400 UNSUPPORTED_LANGUAGE` (Live — BE-21), `400 UNSUPPORTED_PROVIDER`, `422 VALIDATION_ERROR` (missing `version`, wrong types, NUL/invalid text).
@@ -394,6 +400,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       "default_model": "gemini-1.5-flash",
       "target_language": "vi",
       "explanation_level": "standard",
+      "presentation_mode": "side_panel",
+      "auto_quiz_enabled": true,
       "accessibility_profile": {
         "dyslexia_font": true,
         "font_size_delta": 2,
@@ -411,7 +419,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     }
   }
   ```
-  Shape per `UserSettingResponse` in `app/schemas/responses.py`; `ui_language` is **Live since BE-21**; `personalization_consent` is **Live since BE-23**.
+  Shape per `UserSettingResponse` in `app/schemas/responses.py`; `ui_language` is **Live since BE-21**; `personalization_consent` is **Live since BE-23**; `presentation_mode`/`auto_quiz_enabled` are **Live since BE-36**.
 
 ### 3.5 PATCH `/api/v1/users/me` (Profile & Email Change — BE-19, **implemented 2026-11-29**)
 - **Description**: Update profile fields. `full_name` (display name) is a simple write. Changing `email` is a verified transition:
@@ -1321,6 +1329,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
         "ui_language": "en",
         "explanation_level": "expert",
         "personalization_consent": true,
+        "presentation_mode": "side_panel",
+        "auto_quiz_enabled": false,
         "version": 5,
         "updated_at": "2026-11-21T00:04:30.000000Z"
       },

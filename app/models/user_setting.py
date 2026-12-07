@@ -79,6 +79,14 @@ class UserSetting(Identity, Updated, Base):
     gaze_assist_enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false")
     )
+    # BE-36: extension chat surface presentation (Spec v2 / GAP-08).
+    presentation_mode: Mapped[str] = mapped_column(
+        String(20), default="bubble", server_default="bubble"
+    )
+    # BE-36: automatic quiz generation during reading (opt-in by design).
+    auto_quiz_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
     blacklisted_domains: Mapped[list] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )

@@ -835,3 +835,22 @@ Phase 17: Measurement & Evaluation Enablement (NFRs / VT-13, VT-18)
 - **Verification / Screenshot**:
   - Test: archived baseline performance report covering S1–S7; pre-check script output over the dataset; completed scoring sheet from the rater sample.
   - Screenshot: baseline performance report (per-scenario metrics vs approved thresholds) and the pre-check script summary output.
+
+---
+
+### [BE-34] Custom Provider & `/api-keys/test` — record of delivered work
+- **Status**: Implemented in code (custom provider with required `base_url` on `POST /api-keys`, model whitelist removed in favor of upstream dispatch, `POST /api-keys/test` probe endpoint) but **was never recorded in this task list** - adding this record during the 2026-12-07 FE/BE docs cross-check. Referenced by FE docs as "Live since BE-34" (`ReadHead-FE/.docs/api/backend-contract.md`).
+
+### [BE-35] Support Profile Settings Fields - record of delivered work
+- **Status**: Implemented in code (`app/schemas/user.py`: `persona` Literal 5 values, `dwell_tracking_enabled` default true, `gaze_assist_enabled` default false; all three join the `/sync` settings payload) but **was never recorded in this task list** - adding this record during the 2026-12-07 FE/BE docs cross-check. Referenced by FE docs and FE-42 ("Support Profile Card").
+
+### [BE-36] Spec v2 Settings Fields - `presentation_mode` & `auto_quiz_enabled` (OPEN)
+- **Feature Reference**: [FE Spec v2](../../../../ReadHead-FE/.docs/ui/fe-spec-v2.md) - "Kiểu trình bày extension" + "Auto-gen quiz"; FE-side gap register `ReadHead-FE/.docs/knowledge/spec-gaps.md` **GAP-08** (owner decision 2026-12-07: BE adds the fields).
+- **Status**: Implemented (2026-12-07) — see `implementation-status.md`.
+- **Description**: Add two new fields to the user settings schema + `/sync` settings payload (PATCH normalization helper, pull/push):
+  - `presentation_mode`: `"bubble" | "side_panel"`, backend default `"bubble"` - the extension chat surface presentation (in-page floating bubble vs Chrome side panel).
+  - `auto_quiz_enabled`: `bool`, backend default `false` - automatic quiz generation during reading (FE keeps it opt-in).
+- **Plan & Codebase**: extend the settings response model and PATCH request model in `app/schemas/user.py` (both `Optional`/nullable for partial PATCH, mirroring `persona`/`dwell_tracking_enabled` from BE-35); include them in the sync settings mutation helper so `/sync/push` + `/sync/pull` carry the fields; extend `app/cli/create_dev_user.py` default settings if it seeds a fixed dict; update `.docs/api/endpoints.md` (settings field list + sync section) and the User-ID-mode field inventory.
+- **Scenarios & Edge Cases**: PATCH omitting both fields must not change stored values; unknown enum value for `presentation_mode` returns `422` with the canonical message; fields absent in an old client's sync push must not be nulled (partial-update semantics, same as BE-35 fields).
+- **Acceptance Criteria**: `GET /users/me/settings` returns both fields with backend defaults; PATCH persists both; `/sync` pull/push round-trips them; FE can stop treating the two settings as device-local (remove the GAP-08 caveat from FE docs).
+- **Verification / Screenshot**: pytest additions covering default values, PATCH persistence, enum rejection, sync round-trip; curl transcript of `GET`/`PATCH /users/me/settings` showing both fields.
