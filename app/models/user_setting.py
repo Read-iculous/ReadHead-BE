@@ -1,4 +1,4 @@
-"""Versioned user preferences, accessibility and privacy policy."""
+﻿"""Versioned user preferences, accessibility and privacy policy."""
 
 from uuid import UUID
 
@@ -66,6 +66,17 @@ class UserSetting(Identity, Updated, Base):
         Boolean, default=False, server_default=text("false")
     )
     personalization_consent: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    # BE-35: audience persona steering the AI prompt composition.
+    persona: Mapped[str] = mapped_column(
+        String(20), default="general", server_default="general"
+    )
+    # BE-35: per-feature assist toggles (independent by design).
+    dwell_tracking_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true")
+    )
+    gaze_assist_enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false")
     )
     blacklisted_domains: Mapped[list] = mapped_column(

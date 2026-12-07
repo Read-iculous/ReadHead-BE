@@ -1,4 +1,4 @@
-"""Preferences, accessibility and account lifecycle input."""
+﻿"""Preferences, accessibility and account lifecycle input."""
 
 import re
 from typing import Literal
@@ -45,6 +45,12 @@ class UserSettingUpdateRequest(RequestModel):
     data_protection_mode: bool | None = None
     privacy_mode_enabled: bool | None = None
     personalization_consent: bool | None = None
+    # BE-35: audience persona + per-feature assist toggles.
+    persona: Literal[
+        "general", "student", "researcher", "accessibility", "language_learner"
+    ] | None = None
+    dwell_tracking_enabled: bool | None = None
+    gaze_assist_enabled: bool | None = None
     blacklisted_domains: list[PostgresText] | None = Field(None, max_length=100)
 
     @model_validator(mode="after")
