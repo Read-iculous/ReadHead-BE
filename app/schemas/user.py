@@ -35,7 +35,7 @@ class UserSettingUpdateRequest(RequestModel):
 
     version: int = Field(ge=1)
     default_provider: Provider | None = None
-    default_model: PostgresText | None = Field(None, min_length=1, max_length=100)
+    default_model: PostgresText | None = Field(None, min_length=1, max_length=200)
     target_language: TargetLanguage | None = None
     ui_language: UiLanguage | None = None
     explanation_level: Literal["simple", "standard", "expert"] | None = None

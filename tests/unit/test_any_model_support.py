@@ -1,0 +1,177 @@
+"""BE-33: any-model support and the custom OpenAI-compatible provider.
+
+The model whitelist is gone — every non-blank model name within the length
+bound is accepted and dispatched. These tests cover the replacement surface:
+factory routing for the `custom` provider, request-schema validation of
+`base_url`/`model`, and the settings normalization shared by PATCH and sync.
+"""
+
+import pytest
+from pydantic import ValidationError
+
+from app.core.ai.factory import DEFAULT_MODELS, ProviderFactory
+from app.core.ai.openai_adapter import OpenAIProvider
+from app.core.exceptions import AppException
+from app.schemas.api_key import ApiKeyCreateRequest, ConnectionTestRequest
+from app.schemas.user import UserSettingUpdateRequest
+
+
+def test_every_provider_has_a_routing_entry() -> None:
+    for provider in ("openai", "gemini", "claude", "custom"):
+        assert provider in DEFAULT_MODELS
+
+
+def test_unknown_provider_is_rejected() -> None:
+    with pytest.raises(AppException) as exc_info:
+        ProviderFactory.create("openrouter", "sk-test")
+    assert exc_info.value.code == "UNSUPPORTED_PROVIDER"
+
+
+def test_custom_provider_requires_base_url() -> None:
+    with pytest.raises(AppException) as exc_info:
+        ProviderFactory.create("custom", "sk-test")
+    error = exc_info.value
+    assert error.status == 400
+    assert error.field == "base_url"
+
+
+def test_custom_provider_passes_base_url_to_adapter() -> None:
+    provider = ProviderFactory.create("custom", "sk-test", "https://gw.example.com/v1")
+    assert isinstance(provider, OpenAIProvider)
+    assert provider.base_url == "https://gw.example.com/v1"
+
+
+def test_builtin_providers_ignore_base_url() -> None:
+    provider = ProviderFactory.create("gemini", "ai-test")
+    assert isinstance(provider, OpenAIProvider) is False
+
+
+def test_custom_key_requires_base_url_and_model() -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        ApiKeyCreateRequest(provider="custom", api_key="sk-custom-test-key")
+    message = str(exc_info.value)
+    assert "base_url" in message and "model" in message
+
+
+def test_custom_key_valid_request_normalizes_base_url() -> None:
+    request = ApiKeyCreateRequest(
+        provider="custom",
+        api_key="sk-custom-test-key",
+        base_url="https://api.example.com/v1/",
+        model="vendor/model-name",
+    )
+    assert request.base_url == "https://api.example.com/v1"
+    assert request.model == "vendor/model-name"
+
+
+def test_custom_key_rejects_non_http_base_url() -> None:
+    with pytest.raises(ValidationError):
+        ApiKeyCreateRequest(
+            provider="custom",
+            api_key="sk-custom-test-key",
+            base_url="ftp://api.example.com",
+            model="vendor/model-name",
+        )
+
+
+def test_custom_key_rejects_embedded_credentials() -> None:
+    with pytest.raises(ValidationError):
+        ApiKeyCreateRequest(
+            provider="custom",
+            api_key="sk-custom-test-key",
+            base_url="https://user:pass@api.example.com/v1",
+            model="vendor/model-name",
+        )
+
+
+def test_base_url_rejected_for_builtin_providers() -> None:
+    with pytest.raises(ValidationError):
+        ApiKeyCreateRequest(
+            provider="openai",
+            api_key="sk-openai-test-key",
+            base_url="https://api.example.com/v1",
+        )
+
+
+def test_blank_model_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        ApiKeyCreateRequest(
+            provider="custom",
+            api_key="sk-custom-test-key",
+            base_url="https://api.example.com/v1",
+            model="   ",
+        )
+
+
+def test_connection_test_defaults_to_stored_values() -> None:
+    request = ConnectionTestRequest(provider="custom", model="vendor/model-name")
+    assert request.api_key is None
+    assert request.base_url is None
+
+
+def test_connection_test_custom_with_key_requires_base_url() -> None:
+    with pytest.raises(ValidationError):
+        ConnectionTestRequest(
+            provider="custom", api_key="sk-custom-test-key", model="m"
+        )
+
+
+def test_settings_bogus_model_is_now_accepted() -> None:
+    """BE-33: the INVALID_PROVIDER_MODEL_PAIR whitelist check is gone."""
+    from types import SimpleNamespace
+
+    from app.services.common import settings_values
+
+    row = SimpleNamespace(
+        default_provider="openai",
+        default_model="gpt-4o-mini",
+        accessibility_profile={},
+    )
+    values = settings_values(row, {"default_model": "any-future-model"})
+    assert values["default_model"] == "any-future-model"
+
+
+def test_settings_switch_to_custom_requires_model() -> None:
+    from types import SimpleNamespace
+
+    from app.services.common import settings_values
+
+    row = SimpleNamespace(
+        default_provider="openai",
+        default_model="gpt-4o-mini",
+        accessibility_profile={},
+    )
+    with pytest.raises(AppException) as exc_info:
+        settings_values(row, {"default_provider": "custom"})
+    error = exc_info.value
+    assert error.status == 422
+    assert error.field == "default_model"
+
+
+def test_settings_switch_to_custom_with_model_passes() -> None:
+    from types import SimpleNamespace
+
+    from app.services.common import settings_values
+
+    row = SimpleNamespace(
+        default_provider="openai",
+        default_model="gpt-4o-mini",
+        accessibility_profile={},
+    )
+    values = settings_values(
+        row, {"default_provider": "custom", "default_model": "vendor/model"}
+    )
+    assert values["default_provider"] == "custom"
+    assert values["default_model"] == "vendor/model"
+
+
+def test_settings_schema_accepts_custom_provider() -> None:
+    request = UserSettingUpdateRequest(
+        version=1, default_provider="custom", default_model="vendor/model"
+    )
+    assert request.default_provider == "custom"
+
+
+def test_settings_schema_still_rejects_unknown_providers() -> None:
+    with pytest.raises(ValidationError):
+        UserSettingUpdateRequest(version=1, default_provider="openrouter")

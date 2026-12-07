@@ -117,10 +117,10 @@ async def test_history_is_refreshed_after_previous_stream_commits_before_admissi
     latest_answer = "A previous answer committed just before admission [p-1]."
     if sensitive:
         latest_answer += " Contact private-reader@example.com."
-    original = ai_service.active_key
+    original = ai_service.active_credential
 
     async def finish_previous(db, uid, provider):
-        key = await original(db, uid, provider)
+        key, base_url = await original(db, uid, provider)
         # Explicit previous-response fixture, stored by the actual persistence service.
         await ai_service.persist(
             principal,
@@ -133,9 +133,9 @@ async def test_history_is_refreshed_after_previous_stream_commits_before_admissi
             ),
         )
         await previous.lease.close()
-        return key
+        return key, base_url
 
-    monkeypatch.setattr(ai_service, "active_key", finish_previous)
+    monkeypatch.setattr(ai_service, "active_credential", finish_previous)
     try:
         response = await system.http.post(
             "/api/v1/ai/stream",

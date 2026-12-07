@@ -224,7 +224,11 @@ async def test_existing_conversation_requires_matching_non_null_binding(
     monkeypatch.setattr(ai_service, "transaction", fake_transaction)
     monkeypatch.setattr(ai_service, "settings_for", AsyncMock(return_value=settings))
     monkeypatch.setattr(ai_service, "owned", AsyncMock(return_value=conversation))
-    monkeypatch.setattr(ai_service, "active_key", AsyncMock(return_value="mock-key"))
+    monkeypatch.setattr(
+        ai_service,
+        "active_credential",
+        AsyncMock(return_value=("mock-key", None)),
+    )
     monkeypatch.setattr(ai_service, "enforce", MagicMock())
     monkeypatch.setattr(
         ai_service, "sync_stamp", AsyncMock(return_value=datetime.now(timezone.utc))

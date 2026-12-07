@@ -11,7 +11,7 @@ from pydantic import (
     field_validator,
 )
 
-Provider = Literal["openai", "gemini", "claude"]
+Provider = Literal["openai", "gemini", "claude", "custom"]
 
 
 def validate_postgres_text(value: str) -> str:

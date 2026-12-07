@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Response
 
 from app.core.auth import Principal, get_current_user
-from app.schemas.api_key import ApiKeyCreateRequest
+from app.schemas.api_key import ApiKeyCreateRequest, ConnectionTestRequest
 from app.schemas.common import Provider
 from app.schemas.responses import ApiKeyResponse, Envelope
 from app.services import api_key_service
@@ -47,3 +47,15 @@ async def validate(
 ) -> dict:
     """Check stored key validity without returning it."""
     return await api_key_service.validate(current, provider)
+
+
+@router.post("/test")
+async def test_connection(
+    data: ConnectionTestRequest, current: Principal = Depends(get_current_user)
+) -> dict:
+    """Probe a provider connection (and optional model) without storing it.
+
+    Omitted credentials fall back to the stored vault row, so the same
+    endpoint verifies both draft inputs and saved configuration.
+    """
+    return await api_key_service.test_connection(current, data)

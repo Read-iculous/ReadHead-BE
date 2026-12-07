@@ -1,10 +1,11 @@
 """BE-32: contract mapping alignment regressions.
 
 Covers the cross-session logout `401 REFRESH_TOKEN_MISMATCH`, the settings
-`409 SETTINGS_VERSION_CONFLICT` + `400 INVALID_PROVIDER_MODEL_PAIR` pair
-(enforced by the shared PATCH/sync normalization helper) and the quiz submit
-`422 INVALID_ANSWER_SET` split with already-submitted precedence. Skipped
-unless READHEAD_FULL_INTEGRATION=1 with disposable storage URLs.
+`409 SETTINGS_VERSION_CONFLICT` (BE-33 dropped the paired
+`INVALID_PROVIDER_MODEL_PAIR` whitelist check — any model syncs through) and
+the quiz submit `422 INVALID_ANSWER_SET` split with already-submitted
+precedence. Skipped unless READHEAD_FULL_INTEGRATION=1 with disposable
+storage URLs.
 """
 
 import json
@@ -125,12 +126,13 @@ async def test_settings_version_conflict_maps_settings_version_conflict(system) 
 
 
 @pytest.mark.asyncio
-async def test_settings_invalid_provider_model_pair_rejected_before_write(
+async def test_settings_bogus_model_is_accepted_and_persisted(
     system, wire: ProviderWire
 ) -> None:
+    """BE-33: model names are not whitelisted; unknown models surface as 502."""
     account = await system.account()
     before = await settings_row(system, account)
-    rejected = await system.http.patch(
+    accepted = await system.http.patch(
         "/api/v1/users/me/settings",
         headers=account["headers"],
         json=dict(
@@ -139,13 +141,11 @@ async def test_settings_invalid_provider_model_pair_rejected_before_write(
             default_model="bogus-model",
         ),
     )
-    assert rejected.status_code == 400
-    body = rejected.json()
-    assert body["code"] == "INVALID_PROVIDER_MODEL_PAIR"
-    assert body["field"] == "default_model"
-    # No write happened: the version and model are untouched.
+    assert accepted.status_code == 200
+    body = accepted.json()
+    assert body["data"]["default_model"] == "bogus-model"
     after = await settings_row(system, account)
-    assert (after.version, after.model) == (before.version, before.model)
+    assert after.model == "bogus-model"
 
 
 @pytest.mark.asyncio
@@ -171,9 +171,10 @@ async def test_settings_valid_pair_updates_and_provider_switch_resets_model(
 
 
 @pytest.mark.asyncio
-async def test_sync_push_settings_pair_rejected_and_sync_conflict_preserved(
+async def test_sync_push_settings_accept_any_model_and_conflict_preserved(
     system,
 ) -> None:
+    """BE-33: any model syncs through; only the version conflict code remains."""
     account = await system.account()
     current = await settings_row(system, account)
     pair = await system.http.post(
@@ -193,10 +194,9 @@ async def test_sync_push_settings_pair_rejected_and_sync_conflict_preserved(
             ]
         ),
     )
-    assert pair.status_code == 400
-    body = pair.json()
-    assert body["code"] == "INVALID_PROVIDER_MODEL_PAIR"
-    assert body["field"] == "default_model"
+    assert pair.status_code == 200
+    record = pair.json()["data"]["mutations"][0]["record"]
+    assert record["default_model"] == "bogus-model"
 
     stale = await system.http.post(
         "/api/v1/sync/push",

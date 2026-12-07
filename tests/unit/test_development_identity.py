@@ -159,7 +159,7 @@ async def test_user_id_flow_does_not_fall_back_to_bearer(monkeypatch):
     assert response.json()["detail"] == "X-User-ID header is required"
 
 
-@pytest.mark.parametrize("enabled, expected_operations", [(True, 48), (False, 57)])
+@pytest.mark.parametrize("enabled, expected_operations", [(True, 49), (False, 58)])
 def test_startup_selects_only_the_configured_auth_flow(enabled, expected_operations):
     """Build the actual app/OpenAPI in a fresh process without database I/O."""
     environment = dict(os.environ)
