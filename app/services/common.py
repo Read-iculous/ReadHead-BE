@@ -37,6 +37,8 @@ SETTINGS_FIELDS = (
     "persona",
     "dwell_tracking_enabled",
     "gaze_assist_enabled",
+    "presentation_mode",
+    "auto_quiz_enabled",
     "blacklisted_domains",
     "version",
     "updated_at",

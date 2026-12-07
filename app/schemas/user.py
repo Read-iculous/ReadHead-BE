@@ -51,6 +51,9 @@ class UserSettingUpdateRequest(RequestModel):
     ] | None = None
     dwell_tracking_enabled: bool | None = None
     gaze_assist_enabled: bool | None = None
+    # BE-36: Spec v2 chat-surface presentation + auto-quiz opt-in.
+    presentation_mode: Literal["bubble", "side_panel"] | None = None
+    auto_quiz_enabled: bool | None = None
     blacklisted_domains: list[PostgresText] | None = Field(None, max_length=100)
 
     @model_validator(mode="after")

@@ -846,7 +846,7 @@ Phase 17: Measurement & Evaluation Enablement (NFRs / VT-13, VT-18)
 
 ### [BE-36] Spec v2 Settings Fields - `presentation_mode` & `auto_quiz_enabled` (OPEN)
 - **Feature Reference**: [FE Spec v2](../../../../ReadHead-FE/.docs/ui/fe-spec-v2.md) - "Kiểu trình bày extension" + "Auto-gen quiz"; FE-side gap register `ReadHead-FE/.docs/knowledge/spec-gaps.md` **GAP-08** (owner decision 2026-12-07: BE adds the fields).
-- **Status**: **Open - BE code change required.** The FE Settings schema rejects unknown fields (`extra="forbid"` via the shared base config in `app/schemas/common.py`), so the FE cannot PATCH these two settings today; both currently stay device-local on the FE side.
+- **Status**: Implemented (2026-12-07) — see `implementation-status.md`.
 - **Description**: Add two new fields to the user settings schema + `/sync` settings payload (PATCH normalization helper, pull/push):
   - `presentation_mode`: `"bubble" | "side_panel"`, backend default `"bubble"` - the extension chat surface presentation (in-page floating bubble vs Chrome side panel).
   - `auto_quiz_enabled`: `bool`, backend default `false` - automatic quiz generation during reading (FE keeps it opt-in).

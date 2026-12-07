@@ -103,6 +103,9 @@ class UserSettingResponse(PublicModel):
     persona: str
     dwell_tracking_enabled: bool
     gaze_assist_enabled: bool
+    # BE-36: Spec v2 chat-surface presentation + auto-quiz opt-in.
+    presentation_mode: str
+    auto_quiz_enabled: bool
     blacklisted_domains: list[str]
     version: int
     updated_at: datetime
