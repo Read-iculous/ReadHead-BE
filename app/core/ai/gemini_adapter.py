@@ -57,6 +57,19 @@ class GeminiProvider(BaseAIProvider):
                         json=payload,
                     )
                 ) as response:
+                    if response.is_error:
+                        # Bound buffering before classifying an unread SSE response.
+                        body = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            body.extend(chunk[: max(0, 16384 - len(body))])
+                            if len(body) >= 16384:
+                                break
+                        failure = httpx.Response(
+                            response.status_code,
+                            content=bytes(body),
+                            request=response.request,
+                        )
+                        failure.raise_for_status()
                     response.raise_for_status()
                     async for line in response.aiter_lines():
                         if not line.startswith("data:"):
@@ -67,6 +80,9 @@ class GeminiProvider(BaseAIProvider):
                                 502, "UPSTREAM_AI_ERROR", "Gemini generation failed"
                             )
                         for candidate in event.get("candidates", []):
+                            for part in candidate.get("content", {}).get("parts", []):
+                                if part.get("text") and not finished:
+                                    yield part["text"]
                             reason = candidate.get("finishReason")
                             if isinstance(reason, str):
                                 self.finish_reason = {
@@ -74,9 +90,6 @@ class GeminiProvider(BaseAIProvider):
                                     "MAX_TOKENS": "length",
                                 }.get(reason, reason)
                                 finished = True
-                            for part in candidate.get("content", {}).get("parts", []):
-                                if part.get("text") and not finished:
-                                    yield part["text"]
                         metadata = event.get("usageMetadata")
                         if isinstance(metadata, dict):
                             # Terminal frame; a later frame simply overwrites.

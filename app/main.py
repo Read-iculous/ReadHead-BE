@@ -67,6 +67,7 @@ class ReadHeadApplication(FastAPI):
                 "Accept",
                 "X-Request-ID",
                 "X-User-ID",
+                "ngrok-skip-browser-warning",
             ],
             expose_headers=["X-Request-ID", "Retry-After"],
         )
