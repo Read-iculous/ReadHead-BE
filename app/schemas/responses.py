@@ -1,4 +1,4 @@
-"""Explicit public response schemas; secret ORM fields cannot escape these boundaries."""
+﻿"""Explicit public response schemas; secret ORM fields cannot escape these boundaries."""
 
 from datetime import date, datetime
 from typing import Generic, Literal, TypeVar
@@ -99,6 +99,10 @@ class UserSettingResponse(PublicModel):
     data_protection_mode: bool
     privacy_mode_enabled: bool
     personalization_consent: bool
+    # BE-35: audience persona + per-feature assist toggles.
+    persona: str
+    dwell_tracking_enabled: bool
+    gaze_assist_enabled: bool
     blacklisted_domains: list[str]
     version: int
     updated_at: datetime

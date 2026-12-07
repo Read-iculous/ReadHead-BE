@@ -1,4 +1,4 @@
-# API Endpoints Specification
+﻿# API Endpoints Specification
 
 > **Luồng hiện tại (2026-12-05): User ID only.** `DEV_USER_ID_AUTH_ENABLED=true` là mặc định trong cấu hình development. API nghiệp vụ chỉ nhận `X-User-ID: <UUID user active>`; không fallback sang Bearer. Các route `/api/v1/auth/*` (login/register/OAuth/refresh/logout/verify/reset) không được đăng ký trong chế độ này. Swagger dùng header X-User-ID, không có nút Bearer cho các API này. JWT secret không bắt buộc khi dùng luồng mới. Mã JWT/OAuth cũ được giữ để rollback: đặt flag false, cấu hình JWT secret rồi restart. Chế độ User ID vẫn chỉ dành cho local development.
 
@@ -339,6 +339,9 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       "ui_language": "vi",
       "explanation_level": "standard",
       "personalization_consent": false,
+      "persona": "general",
+      "dwell_tracking_enabled": true,
+      "gaze_assist_enabled": false,
       "accessibility_profile": {
         "dyslexia_font": true,
         "font_size_delta": 2,
@@ -356,7 +359,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-- **Status**: the `personalization_consent` field in this response is **Live since BE-23**; the `ui_language` field (column + enum validation) is **Live since BE-21**.
+- **Status**: the `personalization_consent` field in this response is **Live since BE-23**; the `ui_language` field (column + enum validation) is **Live since BE-21**. The `persona`, `dwell_tracking_enabled` and `gaze_assist_enabled` fields are **Live since BE-35**.
 
 ### 3.4 PATCH `/api/v1/users/me/settings`
 - **Description**: Update user preferences or accessibility settings. Requires optimistic version lock.
@@ -374,6 +377,11 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - Revoking consent sets the flag to `FALSE` only; it does **NOT** delete previously stored data (the client prompts the user about existing data).
   - Takes effect immediately: the flag is re-read under the user row lock before any personalization use (ISSUE-015 pattern, ADR-017).
   - The field is part of the synchronized `settings` entity (§8), so revocation propagates to all devices.
+- **`persona` (BE-35, Live)**: audience profile steering the AI system prompt — one of `general` (default), `student`, `researcher`, `accessibility`, `language_learner` (mirrors `user-validation-plan.md` §2). Any other value returns `422 VALIDATION_ERROR` with `field="persona"`. Persona guidance is appended to the system prompt at generation time (`PERSONA_INSTRUCTIONS`, `app/core/ai/grounding.py`) for streaming and non-streaming (quiz/proactive) calls alike; it never alters content policy, privacy gating or citation rules.
+- **Per-feature assist toggles (BE-35, Live)**: three independent switches, each persisted and synced like any other settings field:
+  - `dwell_tracking_enabled` (default `true`): user-facing switch for the client-side local dwell-time heuristic feeding proactive suggestions (Feature G). Privacy Mode and the domain blacklist still apply on top of it.
+  - `gaze_assist_enabled` (default `false`): reserved for the planned client-side ONNX gaze tracking (ADR-18, GZ-001..009); no behavioral effect while the feature is unshipped.
+  - `proactive_assistance_enabled` (existing, Feature G) stays independent — turning one assist off never turns the others off.
 - Domain blacklist matching normalizes hosts and patterns to IDNA and strips the DNS root dot after conversion. Unicode root-dot forms U+3002 / U+FF0E / U+FF61 cannot bypass a blocked hostname; wildcard semantics are preserved. `blacklisted_domains` accepts at most **100 entries**, each a hostname pattern of at most 255 characters without `/` or `:` — violations return `422 VALIDATION_ERROR`.
 - **Status**: the `400 UNSUPPORTED_LANGUAGE` validation for `ui_language`/`target_language` is **Live since BE-21**. The `409 SETTINGS_VERSION_CONFLICT` and `400 INVALID_PROVIDER_MODEL_PAIR` codes are **Live since BE-32** (2026-12-04); the pair check is enforced inside the shared PATCH/sync normalization helper, so sync push `settings` mutations carry the same `400 INVALID_PROVIDER_MODEL_PAIR` while version conflicts on sync push remain `409 SYNC_CONFLICT`.
 - **Error codes**: `409 SETTINGS_VERSION_CONFLICT` (stale `version`), `400 INVALID_PROVIDER_MODEL_PAIR` (`default_model` not in `default_provider`'s set), `400 UNSUPPORTED_LANGUAGE` (Live — BE-21), `400 UNSUPPORTED_PROVIDER`, `422 VALIDATION_ERROR` (missing `version`, wrong types, NUL/invalid text).

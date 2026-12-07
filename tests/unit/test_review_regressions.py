@@ -213,6 +213,7 @@ async def test_existing_conversation_requires_matching_non_null_binding(
         default_model="test-model",
         target_language="vi",
         explanation_level="standard",
+        persona="general",
     )
     db = MagicMock()
     db.scalars = AsyncMock(return_value=SimpleNamespace(all=lambda: []))

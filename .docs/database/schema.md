@@ -1,4 +1,4 @@
-# Database Schema Specification
+﻿# Database Schema Specification
 
 ## 1. Schema Conventions
 - All table names are in `snake_case` plural (e.g. `users`, `api_keys`).
@@ -90,6 +90,9 @@ User-level configuration, accessibility profile, proactive assistance, and priva
 | `data_protection_mode` | `BOOLEAN` | NO | `TRUE` | Feature H: Block sensitive PII/secrets outbound by default |
 | `privacy_mode_enabled` | `BOOLEAN` | NO | `FALSE` | Global toggle to prevent reading history logs (see Privacy Mode Matrix below) |
 | `personalization_consent` | `BOOLEAN` | NO | `FALSE` | ADR-017 opt-in for using `reading_history`/AI interactions for personalization; independent of `privacy_mode_enabled`; revocation sets FALSE without deleting stored data; re-read under the user lock before any personalization use (**Live since BE-23**; migration `0009_add_personalization_consent`) |
+| `persona` | `VARCHAR(20)` | NO | `'general'` | BE-35: audience profile steering AI prompt composition — one of `general`, `student`, `researcher`, `accessibility`, `language_learner` (mirrors `user-validation-plan.md` §2); enforced by a CHECK constraint and mirrored by the request schema Literal. The backend only injects persona guidance into the system prompt (`PERSONA_INSTRUCTIONS` in `app/core/ai/grounding.py`); it never changes which content is allowed (**Live since BE-35**; migration `0014_persona_and_assist_toggles`) |
+| `dwell_tracking_enabled` | `BOOLEAN` | NO | `TRUE` | BE-35: user-facing switch for the client-side local dwell-time heuristic that feeds proactive suggestions (Feature G). Still bounded by Privacy Mode and the domain blacklist — this toggle only removes the local measurement itself. Independent of `proactive_assistance_enabled` by design: each assist feature has its own switch (**Live since BE-35**) |
+| `gaze_assist_enabled` | `BOOLEAN` | NO | `FALSE` | BE-35: reserved switch for the planned client-side ONNX gaze tracking (ADR-18, GZ-001..009). No behavioral effect while the feature is not shipped; stored now so the rollout needs no schema change (**Live since BE-35**) |
 | `blacklisted_domains` | `JSONB` | NO | `'[]'` | List of domain patterns to ignore (Domain Blacklist Policy; no domain whitelist exists — blacklist is the only domain-level control) |
 | `version` | `INTEGER` | NO | `1` | Optimistic lock version for multi-device sync (Feature J) |
 | `updated_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Last settings update |

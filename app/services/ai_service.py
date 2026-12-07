@@ -222,6 +222,7 @@ async def prepare(principal: Principal, data: AiStreamRequest) -> PreparedStream
                 history,
                 data.target_language or current_settings.target_language,
                 current_settings.explanation_level,
+                current_settings.persona,
             )
             if not private:
                 db.add(
@@ -516,6 +517,7 @@ async def complete_source(
             [],
             settings.target_language,
             settings.explanation_level,
+            settings.persona,
         )
     await redis.metric(provider_name)
     try:
