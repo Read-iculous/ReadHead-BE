@@ -87,16 +87,6 @@ class Server:
             # second install would double-wrap them. Install once per process.
             self.wire.install(self.patcher)
             Server._wire_installed = True
-        from app.core.ai import factory
-
-        self.patcher.setattr(
-            factory,
-            "SUPPORTED_MODELS",
-            {
-                provider: models | {"test-model"}
-                for provider, models in factory.SUPPORTED_MODELS.items()
-            },
-        )
         if redis_mode != "normal":
             real = redis_module.client
             self.patcher.setattr(redis_module, "client", _FaultRedis(real, redis_mode))

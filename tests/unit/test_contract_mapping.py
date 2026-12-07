@@ -54,13 +54,10 @@ def row(**overrides) -> SimpleNamespace:
     return SimpleNamespace(**{**base, **overrides})
 
 
-def test_settings_pair_mismatch_is_rejected() -> None:
-    with pytest.raises(AppException) as exc_info:
-        settings_values(row(), {"default_model": "bogus-model"})
-    error = exc_info.value
-    assert error.status == 400
-    assert error.code == "INVALID_PROVIDER_MODEL_PAIR"
-    assert error.field == "default_model"
+def test_settings_bogus_model_is_accepted_since_be33() -> None:
+    # BE-33: model names are not whitelisted; unknown models surface as 502.
+    values = settings_values(row(), {"default_model": "bogus-model"})
+    assert values["default_model"] == "bogus-model"
 
 
 def test_settings_pair_valid_and_provider_switch_auto_resets_model() -> None:
@@ -70,9 +67,11 @@ def test_settings_pair_valid_and_provider_switch_auto_resets_model() -> None:
     assert switched["default_model"] == "gemini-1.5-flash"
 
 
-def test_settings_pair_check_is_provider_scoped() -> None:
-    with pytest.raises(AppException):
-        settings_values(row(), {"default_provider": "claude", "default_model": "gpt-4o"})
+def test_settings_cross_provider_model_is_accepted_since_be33() -> None:
+    values = settings_values(
+        row(), {"default_provider": "claude", "default_model": "gpt-4o"}
+    )
+    assert values["default_provider"] == "claude"
 
 
 def test_settings_without_provider_skips_pair_check() -> None:

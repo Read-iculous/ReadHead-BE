@@ -2,8 +2,8 @@
 
 Covers sync batch limits (100 mutations / 256 KB, zero-mutation atomicity),
 bounded user-row lock waits (`503 SERVICE_DEGRADED` + `Retry-After`), the
-per-provider model whitelist (`400 UNSUPPORTED_MODEL` before dispatch,
-upstream unknown-model `502 UPSTREAM_AI_ERROR`), request size caps
+model dispatch contract (BE-33: no whitelist; upstream unknown-model errors
+surface as `502 UPSTREAM_AI_ERROR`), request size caps
 (`page_content`/`page_text`/`dwell_time_seconds`) and the Redis-outage
 ephemeral quiz submit behavior. Skipped unless READHEAD_FULL_INTEGRATION=1
 with disposable storage URLs.
@@ -184,46 +184,45 @@ async def test_pull_degrades_when_user_row_lock_is_held(system) -> None:
 
 
 @pytest.mark.asyncio
-async def test_model_outside_whitelist_rejected_before_dispatch(
+async def test_unknown_model_reaches_upstream_and_surfaces_502(
     system, wire: ProviderWire
 ) -> None:
+    """BE-33: models are not whitelisted; upstream rejections surface as 502."""
     account = await system.account()
     await store_key(system, account, "openai")
-    response = await system.http.post(
-        "/api/v1/ai/stream",
-        headers=account["headers"],
-        json=dict(
-            task="explain",
-            page_url="https://example.com/source",
-            page_content=SOURCE,
-            provider="openai",
-            model="nonexistent-model",
-        ),
-    )
-    assert response.status_code == 400
-    assert response.json()["code"] == "UNSUPPORTED_MODEL"
-    assert response.json()["field"] == "model"
-    # Rejected before admission/dispatch: no upstream call carried the
-    # rejected model, no quota, no rows.
-    assert not any(
-        call["body"] and call["body"].get("model") == "nonexistent-model"
-        for call in wire.calls
-    )
-    async with system.db() as db:
-        assert (
-            await db.scalar(
-                select(func.count(Conversation.id)).where(
-                    Conversation.user_id == account["id"]
-                )
-            )
-            == 0
+    wire.status = 404
+    wire.error_message = "The model 'nonexistent-model' does not exist"
+    try:
+        response = await system.http.post(
+            "/api/v1/ai/stream",
+            headers=account["headers"],
+            json=dict(
+                task="explain",
+                page_url="https://example.com/source",
+                page_content=SOURCE,
+                provider="openai",
+                model="nonexistent-model",
+            ),
         )
+        # SSE envelopes keep HTTP 200; the failure rides an `error` event.
+        assert response.status_code == 200
+        events = sse_events(response)
+        assert events[-1][0] == "error"
+        error_body = events[-1][1]
+        assert error_body["code"] == "UPSTREAM_AI_ERROR"
+        assert "nonexistent-model" in error_body["detail"]
+        # Dispatched upstream with the model name before rejection.
+        assert any(
+            call["body"] and call["body"].get("model") == "nonexistent-model"
+            for call in wire.calls
+        )
+    finally:
+        wire.status = 200
 
 
 @pytest.mark.asyncio
-async def test_whitelisted_model_still_dispatches(
-    system, wire: ProviderWire
-) -> None:
+async def test_arbitrary_model_dispatches(system, wire: ProviderWire) -> None:
+    """BE-33: any model name is dispatched; no whitelist gates the request."""
     account = await system.account()
     await store_key(system, account, "openai")
     response = await system.http.post(
@@ -234,13 +233,16 @@ async def test_whitelisted_model_still_dispatches(
             page_url="https://example.com/source",
             page_content=SOURCE,
             provider="openai",
-            model="gpt-4o-mini",
+            model="gpt-999-synthetic-future",
         ),
     )
     assert response.status_code == 200
     events = sse_events(response)
     assert [name for name, _ in events] == ["start", "token", "token", "citation", "done"]
-    assert wire.calls
+    assert any(
+        call["body"] and call["body"].get("model") == "gpt-999-synthetic-future"
+        for call in wire.calls
+    )
 
 
 @pytest.mark.asyncio

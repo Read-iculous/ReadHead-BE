@@ -14,8 +14,11 @@ from app.core.ai.errors import provider_error
 class OpenAIProvider(BaseAIProvider):
     """Request-scoped asynchronous OpenAI streaming."""
 
-    def __init__(self, key: str) -> None:
+    def __init__(self, key: str, base_url: str | None = None) -> None:
         super().__init__(key)
+        # Optional OpenAI-compatible endpoint (custom provider, BE-33):
+        # unset for OpenAI itself, the user's endpoint for `custom`.
+        self.base_url = base_url
         # Populated from the terminal usage chunk; None when metadata is absent.
         self.usage: dict | None = None
 
@@ -33,7 +36,12 @@ class OpenAIProvider(BaseAIProvider):
         finished = False
         try:
             async with shielded_context(
-                openai.AsyncOpenAI(api_key=self.key, max_retries=0, timeout=45)
+                openai.AsyncOpenAI(
+                    api_key=self.key,
+                    base_url=self.base_url,
+                    max_retries=0,
+                    timeout=45,
+                )
             ) as client:
                 stream = await client.chat.completions.create(
                     model=model,
@@ -68,9 +76,38 @@ class OpenAIProvider(BaseAIProvider):
         """Validate authentication without creating a completion."""
         try:
             async with shielded_context(
-                openai.AsyncOpenAI(api_key=self.key, max_retries=0, timeout=10)
+                openai.AsyncOpenAI(
+                    api_key=self.key,
+                    base_url=self.base_url,
+                    max_retries=0,
+                    timeout=10,
+                )
             ) as client:
                 await client.models.list()
                 return True
         except openai.APIError as exc:
+            raise provider_error(exc) from exc
+
+    async def probe_model(self, model: str) -> None:
+        """Confirm a specific model actually runs on this endpoint (BE-33).
+
+        A one-token completion is the cheapest way to prove the model name is
+        servable before the key is stored; failures map through the shared
+        provider-error registry.
+        """
+        try:
+            async with shielded_context(
+                openai.AsyncOpenAI(
+                    api_key=self.key,
+                    base_url=self.base_url,
+                    max_retries=0,
+                    timeout=20,
+                )
+            ) as client:
+                await client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": "ping"}],
+                    max_tokens=1,
+                )
+        except (openai.APIError, ValueError) as exc:
             raise provider_error(exc) from exc

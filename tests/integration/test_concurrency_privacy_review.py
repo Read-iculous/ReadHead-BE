@@ -165,19 +165,19 @@ async def test_privacy_enabled_between_initial_settings_read_and_stream_admissio
 ) -> None:
     account = await system.account()
     await store_key(system, account, "openai")
-    original = ai_service.active_key
+    original = ai_service.active_credential
 
     async def enable_after_read(db, uid, provider):
-        key = await original(db, uid, provider)
+        key, base_url = await original(db, uid, provider)
         changed = await system.http.patch(
             "/api/v1/users/me/settings",
             headers=account["headers"],
             json={"version": 1, "privacy_mode_enabled": True},
         )
         assert changed.status_code == 200
-        return key
+        return key, base_url
 
-    monkeypatch.setattr(ai_service, "active_key", enable_after_read)
+    monkeypatch.setattr(ai_service, "active_credential", enable_after_read)
     response = await system.http.post(
         "/api/v1/ai/stream",
         headers=account["headers"],

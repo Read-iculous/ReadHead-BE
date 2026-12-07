@@ -133,29 +133,37 @@ def parse_utc_range(start, end) -> tuple:
 
 def settings_values(row: UserSetting, values: dict) -> dict:
     """Normalize settings mutations identically for PATCH and sync push."""
-    from app.core.ai.factory import DEFAULT_MODELS, SUPPORTED_MODELS
+    from app.core.ai.factory import DEFAULT_MODELS
 
     values = values.copy()
+    provider = values.get("default_provider", row.default_provider)
     if (
         "default_provider" in values
         and values["default_provider"] != row.default_provider
         and "default_model" not in values
     ):
+        # BE-33: built-in providers keep a documented fallback default; a
+        # custom endpoint has none, so the model must arrive in this request.
+        if DEFAULT_MODELS[values["default_provider"]] is None:
+            raise AppException(
+                422,
+                "VALIDATION_ERROR",
+                "Model is required when switching to the custom provider",
+                "default_model",
+            )
         values["default_model"] = DEFAULT_MODELS[values["default_provider"]]
-    # BE-32 (endpoints 3.4): the resulting provider/model pair must belong
-    # to the provider's whitelist; a mismatched model is rejected before
-    # any write, identically for PATCH and sync push.
-    provider = values.get("default_provider", row.default_provider)
-    model = values.get("default_model", row.default_model)
-    if provider is not None and model is not None and model not in SUPPORTED_MODELS.get(
-        provider, set()
-    ):
-        raise AppException(
-            400,
-            "INVALID_PROVIDER_MODEL_PAIR",
-            "Model is not supported by this provider",
-            "default_model",
-        )
+    # BE-33: model names are not whitelisted any more — any non-blank
+    # identifier within the documented length bound is accepted, and an
+    # unknown model surfaces from upstream as `502 UPSTREAM_AI_ERROR`.
+    if provider == "custom":
+        model = values.get("default_model", row.default_model)
+        if model is None:
+            raise AppException(
+                422,
+                "VALIDATION_ERROR",
+                "Model is required for the custom provider",
+                "default_model",
+            )
     if "accessibility_profile" in values:
         values["accessibility_profile"] = {
             **row.accessibility_profile,

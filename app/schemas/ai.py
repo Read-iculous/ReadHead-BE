@@ -30,7 +30,7 @@ class AiStreamRequest(PageSource):
     content_type: Literal["html_article", "pdf_text"] = "html_article"
     user_prompt: PostgresText = ""
     provider: Provider | None = None
-    model: PostgresText | None = Field(None, min_length=1, max_length=100)
+    model: PostgresText | None = Field(None, min_length=1, max_length=200)
     bypass_protection: bool = False
     ephemeral_history: list[EphemeralTurn] = Field(default_factory=list, max_length=10)
 

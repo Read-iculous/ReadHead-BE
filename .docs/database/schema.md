@@ -63,8 +63,9 @@ User-provided LLM provider API keys encrypted at rest via AES-256.
 |---|---|---|---|---|
 | `id` | `UUID` | NO | `gen_random_uuid()` | Primary Key |
 | `user_id` | `UUID` | NO | — | FK -> `users.id` (ON DELETE CASCADE) |
-| `provider` | `VARCHAR(50)` | NO | — | `openai`, `gemini`, `claude` |
+| `provider` | `VARCHAR(50)` | NO | — | `openai`, `gemini`, `claude`, `custom` (BE-33; CHECK constraint) |
 | `encrypted_key` | `TEXT` | NO | — | Symmetrically encrypted API key (AES-256-GCM format: `<version>:<nonce>:<ciphertext>:<auth_tag>`) |
+| `base_url` | `VARCHAR(512)` | YES | NULL | User-supplied OpenAI-compatible endpoint URL; required for `custom`, must be NULL for the built-in providers (BE-33, migration `0013`) |
 | `key_hint` | `VARCHAR(20)` | NO | — | Masked preview (e.g. `sk-...4F8a`) |
 | `is_active` | `BOOLEAN` | NO | `TRUE` | Whether this key is currently selected |
 | `last_validated_at`| `TIMESTAMPTZ` | YES | NULL | Last successful ping check timestamp |
@@ -79,7 +80,7 @@ User-level configuration, accessibility profile, proactive assistance, and priva
 | `id` | `UUID` | NO | `gen_random_uuid()` | Primary Key |
 | `user_id` | `UUID` | NO | — | FK -> `users.id` (Unique, 1-to-1) |
 | `default_provider` | `VARCHAR(50)` | YES | `'gemini'` | Default AI provider; nullable since `0004_nullable_default_provider` (implemented 2026-11-29) so `DELETE /api-keys/{provider}` (endpoints §4.3) can reset a matching default to NULL |
-| `default_model` | `VARCHAR(100)` | NO | `'gemini-1.5-flash'` | Default AI model name |
+| `default_model` | `VARCHAR(200)` | NO | `'gemini-1.5-flash'` | Default AI model name; widened 100 → 200 in BE-33 (migration `0013`) for aggregator model identifiers. No whitelist since BE-33 — any non-blank model name is accepted |
 | `target_language` | `VARCHAR(10)` | NO | `'vi'` | Preferred translation language; one of `vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es` |
 | `ui_language` | `VARCHAR(10)` | NO | `'vi'` | Extension UI language: `vi` or `en`; governs interface text only, separate from translation (Live — BE-21, migration `0007_add_ui_language`) |
 | `explanation_level` | `VARCHAR(20)` | NO | `'standard'` | `simple`, `standard`, `expert` |

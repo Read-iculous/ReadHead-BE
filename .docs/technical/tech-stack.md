@@ -24,11 +24,21 @@
 | **Transactional Email** | `httpx` (direct REST) | Email verification & password-reset delivery via the Resend HTTPS API (`RESEND_API_KEY`); no dedicated SDK (see `.docs/technical/dependencies.md`) |
 
 ## 3. External AI Integration
-| Provider | Integration Method | Supported Models (Initial) |
+| Provider | Integration Method | Supported Models |
 |---|---|---|
-| **Google Gemini** | Google GenAI SDK / Async HTTP | `gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-3.1-flash-lite-preview`, `gemini-3.5-flash-lite` |
-| **OpenAI** | Official `openai` Python SDK (Async) | `gpt-4o-mini`, `gpt-4o` |
-| **Anthropic** | Official `anthropic` Python SDK (Async) | `claude-3-5-sonnet`, `claude-3-haiku` |
+| **Google Gemini** | Google GenAI SDK / Async HTTP | Any Gemini model (suggestions: `gemini-2.0-flash`, `gemini-1.5-flash`, `gemini-1.5-pro`) |
+| **OpenAI** | Official `openai` Python SDK (Async) | Any OpenAI model (suggestions: `gpt-4o-mini`, `gpt-4o`) |
+| **Anthropic** | Official `anthropic` Python SDK (Async) | Any Claude model (suggestions: `claude-3-5-sonnet`, `claude-3-haiku`) |
+| **Custom (BE-33)** | `openai` Python SDK with a user-supplied `base_url` | Any model the endpoint serves — OpenRouter, Groq, Ollama, vLLM, LiteLLM… |
+
+**BE-33 — any-model policy (Live)**: the per-provider model whitelist
+(`400 UNSUPPORTED_MODEL`) was removed. Every non-blank model name (≤ 200
+characters) is accepted and dispatched; an upstream unknown/deprecated model
+surfaces as `502 UPSTREAM_AI_ERROR` carrying the provider's message. The
+`custom` provider stores a user-supplied OpenAI-compatible `base_url` next to
+the encrypted key; storing a custom key requires a live connection test plus a
+one-token model probe (`POST /api-keys/test` verifies draft or stored
+credentials without saving anything).
 
 ## 4. Testing & Code Quality
 | Purpose | Tool | Configuration |

@@ -30,7 +30,7 @@ from app.models.conversation import Conversation, Message
 from app.models.usage import UsageDaily
 from app.schemas.ai import AiStreamRequest, ProactiveSuggestRequest
 from app.schemas.common import validate_postgres_text
-from app.services.api_key_service import active_key
+from app.services.api_key_service import active_credential
 from app.services.common import lock_user, owned, settings_for, sync_stamp
 from app.services.privacy_service import enforce
 
@@ -123,13 +123,16 @@ async def prepare(principal: Principal, data: AiStreamRequest) -> PreparedStream
             if provider_name == settings.default_provider
             else DEFAULT_MODELS[provider_name]
         )
-        # BE-31: a supplied model outside the provider whitelist is rejected
-        # before any admission write or LLM dispatch (no quota is spent);
-        # stale settings defaults still reach upstream and surface as
-        # `502 UPSTREAM_AI_ERROR` per the documented contract.
-        if data.model is not None:
-            ProviderFactory.validate_model(provider_name, data.model)
-        key = await active_key(db, principal.user_id, provider_name)
+        if not model:
+            # BE-33: a custom endpoint has no universal default model; the
+            # request (or the stored settings default) must name one.
+            raise AppException(
+                422,
+                "VALIDATION_ERROR",
+                "Model is required for the custom provider",
+                "model",
+            )
+        key, base_url = await active_credential(db, principal.user_id, provider_name)
     lease = redis.StreamLease(str(principal.user_id), str(cid))
     try:
         async with transaction() as db:
@@ -238,7 +241,7 @@ async def prepare(principal: Principal, data: AiStreamRequest) -> PreparedStream
             private,
             provider_name,
             model,
-            ProviderFactory.create(provider_name, key),
+            ProviderFactory.create(provider_name, key, base_url),
             messages,
             sources,
             lease,
@@ -502,8 +505,8 @@ async def complete_source(
                 "NO_ACTIVE_API_KEY",
                 "Configure an active key for the selected provider",
             )
-        key = await active_key(db, principal.user_id, provider_name)
-        provider = ProviderFactory.create(provider_name, key)
+        key, base_url = await active_credential(db, principal.user_id, provider_name)
+        provider = ProviderFactory.create(provider_name, key, base_url)
         model = settings.default_model
         messages, _ = build_messages(
             "chat",

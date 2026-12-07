@@ -7,7 +7,7 @@
 
 Base URL: `/api/v1`
 
-**Active inventory**: 48 HTTP operations ở User-ID mode; 57 khi rollback sang JWT. Mục 2 (`/auth/*`) bên dưới là contract legacy, không tồn tại trên server User-ID mode (404). Các API `/users`, `/api-keys`, `/ai`, `/quiz`, `/reading`, `/conversations`, `/sync`, `/admin` giữ payload/response nghiệp vụ và nhận X-User-ID thay JWT.
+**Active inventory**: 49 HTTP operations ở User-ID mode; 58 khi rollback sang JWT (BE-33 added `POST /api-keys/test`). Mục 2 (`/auth/*`) bên dưới là contract legacy, không tồn tại trên server User-ID mode (404). Các API `/users`, `/api-keys`, `/ai`, `/quiz`, `/reading`, `/conversations`, `/sync`, `/admin` giữ payload/response nghiệp vụ và nhận X-User-ID thay JWT.
 
 Text destined for PostgreSQL TEXT/VARCHAR/JSONB, including URL/search query parameters, must be valid UTF-8 Unicode without NUL (`U+0000`). Invalid request text returns `422 VALIDATION_ERROR` with the field location before persistence; it is rejected rather than silently stripped. Invalid text inside sync mutations returns `400 INVALID_SYNC_MUTATION` and rolls back the entire batch. Invalid provider-generated persistent content is an upstream error (`UPSTREAM_AI_ERROR`), not a client validation or database error.
 
@@ -557,7 +557,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ## 4. User API Keys (BYOK Vault) (`/api/v1/api-keys` — Feature C)
 
 ### 4.1 GET `/api/v1/api-keys`
-- **Description**: List user's registered AI providers and masked key previews.
+- **Description**: List user's registered AI providers and masked key previews. BE-33: custom-provider rows also carry their `base_url`.
 - **Auth**: Required
 - **Response**: `200 OK`
   ```json
@@ -565,6 +565,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "data": [
       {
         "provider": "gemini",
+        "base_url": null,
         "is_active": true,
         "key_hint": "sk-...4F8a",
         "last_validated_at": "2026-11-21T00:00:00Z"
@@ -575,9 +576,10 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 
 ### 4.2 POST `/api/v1/api-keys`
 - **Description**: Add or update an API key for a provider (UPSERT behavior). Validates key via ping before saving (`FR-KEY-03`). If a key already exists for the provider, it is atomically replaced only if the new key passes validation; if validation fails, the existing key remains intact. Key is encrypted at rest using AES-256-GCM.
+- **Custom provider (BE-33, Live)**: `provider="custom"` additionally requires `base_url` (an absolute http(s) OpenAI-compatible endpoint URL, no embedded credentials, trailing slash stripped) and `model`. Acceptance runs two live checks — `GET {base_url}/models` (auth + reachability) and a one-token completion probe of `model` — both must pass, otherwise `400 KEY_VALIDATION_FAILED` and nothing is stored. There is at most one custom endpoint per user (the `(user_id, provider)` unique constraint); re-adding replaces the endpoint and key atomically.
 - **Sync note**: This UPSERT is **last-write-wins with NO optimistic-version conflict check** — unlike synchronized Feature J entities, api-key writes never return `409 SYNC_CONFLICT` and `user_api_keys` rows are not part of `/sync` (§8). Concurrent writes from two devices simply resolve to the last committed key (validation-gated).
 - **Auth**: Required
-- **Request Body**:
+- **Request Body** (built-in provider):
   ```json
   {
     "provider": "openai",
@@ -585,8 +587,9 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "set_active": true
   }
   ```
-- **Field bounds**: `api_key` accepts 8–4096 characters (non-empty beyond that minimum) per `app/schemas/api_key.py`; values outside the bound return `422 VALIDATION_ERROR`.
-- **Response**: `201 Created` `{"data": {"provider": "openai", "key_hint": "sk-...keyh", "is_active": true}}`
+  (custom provider adds `"base_url": "https://openrouter.ai/api/v1"` and `"model": "openai/gpt-4o-mini"`)
+- **Field bounds**: `api_key` accepts 8–4096 characters (non-empty beyond that minimum) per `app/schemas/api_key.py`; `base_url` ≤ 512 characters and only for `provider="custom"`; `model` 1–200 characters, required only for the custom provider. Values outside the bound return `422 VALIDATION_ERROR`.
+- **Response**: `201 Created` `{"data": {"provider": "openai", "base_url": null, "key_hint": "sk-...keyh", "is_active": true}}`
 
 ### 4.3 DELETE `/api/v1/api-keys/{provider}`
 - **Description**: Remove an API key for a specific provider. Side effects on related state:
@@ -598,13 +601,28 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Error codes**: `404 API_KEY_NOT_FOUND` (no key registered for the provider).
 
 ### 4.4 POST `/api/v1/api-keys/{provider}/validate`
-- **Description**: Test if the stored key is valid by sending a ping check.
+- **Description**: Test if the stored key is valid by sending a ping check. For the custom provider (BE-33) the ping runs against the stored `base_url`.
 - **Failure discrimination**:
   - The provider responded and rejected the key (auth/quota-class rejection) → `400 KEY_VALIDATION_FAILED`; the existing key's `is_active` is not promoted.
   - The provider could not be reached (network failure, timeout, 5xx) → `502 UPSTREAM_AI_ERROR` with detail `"provider unreachable"` — this is an infrastructure/upstream fault, NOT evidence that the key is bad, and must not deactivate the key.
 - **Auth**: Required
 - **Response**: `200 OK` `{"data": {"valid": true, "message": "Key validated successfully"}}`
 - **Error codes**: `400 KEY_VALIDATION_FAILED` (provider responded and rejected the key), `502 UPSTREAM_AI_ERROR` (detail `"provider unreachable"`), `502 UPSTREAM_QUOTA_EXCEEDED` (the user's provider quota/credit is exhausted — distinct from ReadHead's own `429 RATE_LIMIT_EXCEEDED` server limiter, ISSUE-005) and `504 UPSTREAM_AI_TIMEOUT` (provider did not respond in time, ISSUE-013).
+
+### 4.5 POST `/api/v1/api-keys/test` (BE-33, Live)
+- **Description**: Probe a provider connection **without storing anything** — powers the extension's "Test connection" button. Accepts draft credentials; omitted values fall back to the stored vault row for that provider, so the same endpoint verifies both a configuration the user is still typing and saved credentials. When `model` is supplied, a one-token completion probe additionally proves the model actually serves requests (required path for a custom endpoint's first save).
+- **Auth**: Required
+- **Request Body**:
+  ```json
+  {
+    "provider": "custom",
+    "api_key": "sk-optional-stored-fallback",
+    "base_url": "https://openrouter.ai/api/v1",
+    "model": "openai/gpt-4o-mini"
+  }
+  ```
+- **Field rules**: `api_key`/`base_url`/`model` are all optional; for `provider="custom"` a supplied `api_key` requires `base_url` (either in the request or already stored), and `base_url` is rejected for the three built-in providers. Failures return the same codes as §4.4 plus `404 API_KEY_NOT_FOUND` (nothing stored and no key supplied) and `422 VALIDATION_ERROR` (malformed `base_url`/`model`, or a custom test with neither a supplied nor a stored `base_url`).
+- **Response**: `200 OK` `{"data": {"valid": true, "message": "Connection test passed for model openai/gpt-4o-mini"}}` — no write, no audit row, no quota consumption beyond the provider probe itself.
 
 ---
 
@@ -668,7 +686,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     ]
   }
   ```
-- **Model validation (Live since BE-31)**: `model` is optional; when supplied, it must belong to the provider's supported model whitelist — `openai`: `gpt-4o-mini`, `gpt-4o`; `gemini`: `gemini-1.5-flash`, `gemini-1.5-pro`, `gemini-3.1-flash-lite-preview`, `gemini-3.5-flash-lite`; `claude`: `claude-3-5-sonnet-latest` (alias of `claude-3-5-sonnet`), `claude-3-5-sonnet`, `claude-3-haiku` (see `tech-stack.md` "Supported Models (Initial)") — otherwise the request returns `400 UNSUPPORTED_MODEL` with `field="model"` before any admission write or LLM dispatch (no quota is spent). If the upstream itself reports an unknown-model or deprecated-model error, the stream surfaces `502 UPSTREAM_AI_ERROR` carrying the provider's message.
+- **Model validation (BE-33, Live — supersedes the BE-31 whitelist)**: `model` is optional; when supplied, it must be a non-blank string of at most 200 characters (`422 VALIDATION_ERROR` otherwise) — there is **no whitelist**: any model name the chosen provider (or the custom endpoint) recognizes is dispatched, including future models the moment they are released. An upstream unknown/deprecated-model rejection surfaces as `502 UPSTREAM_AI_ERROR` carrying the provider's message (no admission write occurred for the rejected model name itself; the dispatch consumed the request's AI bucket slot). When `model` is omitted, the provider falls back to `settings.default_model` (same provider) or the provider's documented default — except `provider="custom"`, which has no universal default and requires an explicit `model` or a `custom` `default_model` in settings (`422 VALIDATION_ERROR` otherwise).
 - **Page content cap (Live)**: `page_content` is capped at **100 KB (102,400 bytes)** UTF-8; larger values return `422 VALIDATION_ERROR` with `field="page_content"` before any LLM dispatch.
 - **`ephemeral_history` Privacy Mode gate (implemented)**: supplying `ephemeral_history` while Privacy Mode is **off** is rejected with `422 VALIDATION_ERROR` (field `ephemeral_history`) at admission — private context is only accepted when Privacy Mode is enabled.
 - **SSE Stream Output & Strict Execution Order**:
@@ -1530,7 +1548,9 @@ Cross-cutting attack scenarios and the mandated mitigations. Endpoint-specific r
 - Change-email (§3.5) requires `current_password` for password accounts and re-verifies ownership of the NEW address, keeping an OAuth attacker from pivoting the login identity.
 
 ### 10.7 SSRF
-- `POST /api/v1/api-keys/{provider}/validate` (§4.4) and the AI gateway call ONLY fixed, allowlisted provider endpoints (OpenAI / Gemini / Anthropic base URLs). User-supplied `provider` values map to fixed adapters; no user-controlled URL is ever fetched server-side, eliminating SSRF via the validate/ping path.
+- Built-in providers: `POST /api/v1/api-keys/{provider}/validate` (§4.4) and the AI gateway call ONLY fixed, allowlisted provider endpoints (OpenAI / Gemini / Anthropic base URLs). User-supplied `provider` values map to fixed adapters.
+- **Custom provider exception (BE-33, Live)**: the `custom` provider fetches the user's own stored `base_url` (validated at request-schema level: absolute http(s) URL, no embedded credentials, ≤ 512 characters, trailing slash stripped; DB CHECK constraint requires it for `custom` and forbids it otherwise). The BYOK model means the endpoint belongs to the requesting user — it is their chosen gateway, fetched only with their own encrypted key, and never follows a URL supplied inline per request. The risk profile is the user probing their own infrastructure, not cross-tenant SSRF.
+- **Validate-Endpoint Abuse** (§10.8) applies equally to `POST /api-keys/test`: responses reveal only `valid: true/false` plus the documented failure codes.
 
 ### 10.8 Validate-Endpoint Abuse
 - The validate ping hits external providers; it is covered by the general API rate bucket (`API_REQUESTS_PER_MINUTE`) and must not be used as a free oracle — responses reveal only `valid: true/false` or the two documented failure codes (`400 KEY_VALIDATION_FAILED`, `502 UPSTREAM_AI_ERROR`).

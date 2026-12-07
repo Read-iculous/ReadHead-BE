@@ -76,6 +76,7 @@ class ApiKeyResponse(PublicModel):
 
     id: UUID
     provider: str
+    base_url: str | None = None
     key_hint: str
     is_active: bool
     last_validated_at: datetime | None

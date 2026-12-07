@@ -36,6 +36,8 @@ class ProviderWire:
         self.status = 200
         # Configurable upstream error body (BE-31 unknown-model simulation).
         self.error_message = "Synthetic upstream error"
+        # BE-33: OpenAI-compatible custom endpoints trusted by this wire.
+        self.custom_hosts: set[str] = {"wire-custom.test"}
         self.timeout = False
         self.calls: list[dict] = []
         self.closed = 0
@@ -95,10 +97,14 @@ class ProviderWire:
             "api.openai.com",
             "api.anthropic.com",
             "generativelanguage.googleapis.com",
+            *self.custom_hosts,
         }:
             raise AssertionError(
                 "Unexpected upstream host; external networking is forbidden in this fixture"
             )
+        # BE-33: custom endpoints speak the OpenAI protocol.
+        if host in self.custom_hosts:
+            host = "api.openai.com"
         key = (
             request.headers.get("authorization", "")
             + request.headers.get("x-api-key", "")
@@ -115,6 +121,36 @@ class ProviderWire:
                         "message": self.error_message,
                         "type": "invalid_request_error",
                     }
+                },
+            )
+        # BE-33: the custom-provider model probe runs a non-streaming
+        # one-token completion; answer it with a real JSON completion body
+        # instead of the SSE fixture stream. Streaming is selected by the
+        # request body's `stream` flag, not the Accept header.
+        if (
+            request.method == "POST"
+            and host == "api.openai.com"
+            and not (body or {}).get("stream")
+        ):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "chatcmpl-probe",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": (body or {}).get("model", "test-model"),
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "ok"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 1,
+                        "completion_tokens": 1,
+                        "total_tokens": 2,
+                    },
                 },
             )
         if request.method == "GET":
