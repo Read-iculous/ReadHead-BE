@@ -103,10 +103,25 @@ async def register(data: UserRegisterRequest) -> dict:
             # Provisional dispatch outcome; mail errors can only downgrade this
             # to a sanitized log, never a failed registration.
             body["verification_email_sent"] = email_service.configured()
-    except IntegrityError as exc:
-        raise AppException(
-            409, "EMAIL_ALREADY_EXISTS", "Email is already registered", "email"
-        ) from exc
+    except IntegrityError:
+        # Anti-enumeration (§2.1, validation C16): an already-registered
+        # address is INDISTINGUISHABLE from a fresh one at the API level —
+        # the same 201-shaped body with a synthetic id and NO email
+        # dispatched. A legitimate owner still gets a real message by
+        # requesting a resend from /verify-email, which targets the address.
+        return {
+            "data": {
+                "id": str(uuid4()),
+                "email": data.email,
+                "full_name": data.full_name,
+                "avatar_url": None,
+                "role": "user",
+                "status": "active",
+                "is_verified": False,
+                "created_at": utcnow().isoformat(),
+                "verification_email_sent": True,
+            }
+        }
     if token:
         # Fire-and-forget after the user commit; never blocks the 201.
         email_service.dispatch("verification", data.email, token)

@@ -148,7 +148,7 @@ All paginated list endpoints share one convention:
     }
   }
   ```
-- **Error codes**: `409 EMAIL_ALREADY_EXISTS` (duplicate), `422 VALIDATION_ERROR` (password out of 8–72 bytes, NUL, or email invalid/over 255 normalized characters).
+- **Error codes**: `422 VALIDATION_ERROR` (password out of 8–72 bytes, NUL, or email invalid/over 255 normalized characters). A duplicate email is NOT an error — see §10.2: the endpoint answers `201` with the same body shape (synthetic id, `verification_email_sent: true`) and dispatches nothing.
 - **Status**: The email-verification gate and the `verification_email_sent` field described above are **Live since BE-19**.
 
 ### 2.2 POST `/api/v1/auth/login`
@@ -1540,7 +1540,7 @@ Cross-cutting attack scenarios and the mandated mitigations. Endpoint-specific r
 - Lockouts are never permanent in the MVP; the rate window is the throttle.
 
 ### 10.2 User Enumeration
-- `POST /auth/register` duplicates return `409 EMAIL_ALREADY_EXISTS` (inherent to registration UX); `forgot-password` (§2.7.3) and `verify-email/resend` (§2.7.1) ALWAYS return the same neutral `200` message for known and unknown addresses.
+- `POST /auth/register` duplicates answer the SAME `201`-shaped body as a fresh registration (synthetic id, `verification_email_sent: true`) and dispatch nothing — no status/body/timing signal distinguishes an existing address; a legitimate owner still receives a real message via the resend request on `/verify-email` (§2.7.1). `forgot-password` (§2.7.3) and `verify-email/resend` (§2.7.1) ALWAYS return the same neutral `200` message for known and unknown addresses.
 - `forgot-password` responses keep stable timing (deferred/padded mail dispatch) so latency cannot leak account existence.
 - `PATCH /users/me` email change returns `409 EMAIL_ALREADY_EXISTS` — acceptable because the caller is already authenticated; no unauthenticated enumeration surface exists there.
 
