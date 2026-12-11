@@ -55,6 +55,7 @@ Token semantics: unknown/already-consumed → `*_INVALID`; known-but-past-expiry
 | `400` | `VERIFICATION_TOKEN_INVALID` | Verification token unknown or already consumed (single use) (`POST /auth/verify-email`) | Live (BE-19) |
 | `400` | `RESET_TOKEN_EXPIRED` | Password reset token known but past its 30-minute TTL (`POST /auth/reset-password`); user must request a new link | Live (BE-19) |
 | `400` | `RESET_TOKEN_INVALID` | Password reset token unknown or already consumed (single use) (`POST /auth/reset-password`) | Live (BE-19) |
+| `400` | `SAME_PASSWORD` | The submitted new password equals the account's current secret (`POST /auth/reset-password`); the reset link stays live - submit a different password. Owner decision F04-C6 (2026-12-11) | Live |
 
 ### 2.3 Not Found (`404`)
 | HTTP Status | Error Code | Description | Status |

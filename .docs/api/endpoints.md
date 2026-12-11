@@ -293,7 +293,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```json
   {"data": null, "message": "Password updated. Please sign in again on all devices."}
   ```
-- **Error codes**: `400 RESET_TOKEN_EXPIRED` (known hash, past `expires_at`), `400 RESET_TOKEN_INVALID` (unknown hash or already-consumed token), `422 VALIDATION_ERROR` (password rule violations).
+- **Error codes**: `400 RESET_TOKEN_EXPIRED` (known hash, past `expires_at`), `400 RESET_TOKEN_INVALID` (unknown hash or already-consumed token), `400 SAME_PASSWORD` (the new password equals the current secret - the link stays live so a different password can be submitted; owner decision F04-C6 2026-12-11), `422 VALIDATION_ERROR` (password rule violations).
+- **Single active link (owner decision F04-C8 2026-12-11)**: issuing a new reset link (forgot-password or admin send-reset-link) voids every outstanding link of that user (`used_at` stamped), and a completed reset voids any remaining outstanding ones - at most one live link exists per account at any time.
 
 ---
 

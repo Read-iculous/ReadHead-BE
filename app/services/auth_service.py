@@ -75,7 +75,19 @@ async def _create_verification_token(
 
 
 async def _create_reset_token(db: AsyncSession, user_id: UUID) -> str:
-    """Persist one hashed reset token; return the plaintext link value."""
+    """Persist one hashed reset token; return the plaintext link value.
+
+    Single-active-link policy (F04-C8 owner decision): issuing a new link
+    voids every outstanding one, so an old link never survives a new request.
+    """
+    await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user_id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=utcnow())
+    )
     cfg = get_settings()
     plaintext = secrets.token_urlsafe(32)
     db.add(
@@ -360,11 +372,29 @@ async def reset_password(data: ResetPasswordRequest) -> dict:
                     400, "RESET_TOKEN_EXPIRED", "Reset token has expired"
                 )
             user = await lock_user(db, row.user_id)
+            new_plain = data.new_password.get_secret_value()
+            if user.hashed_password and await asyncio.to_thread(
+                verify_password, new_plain, user.hashed_password
+            ):
+                # F04-C6 (owner): a reset must actually change the secret;
+                # reusing the current password is refused WITHOUT consuming
+                # the link, so the user can retry with a different one.
+                raise AppException(
+                    400, "SAME_PASSWORD", "Choose a password you did not use before"
+                )
             row.used_at = utcnow()
-            user.hashed_password = await asyncio.to_thread(
-                hash_password, data.new_password.get_secret_value()
-            )
+            user.hashed_password = await asyncio.to_thread(hash_password, new_plain)
             sids = await revoke_sessions(db, user.id, "security")
+            # F04-C8: a completed reset voids every OTHER outstanding link —
+            # a leaked older link must not outlive the password change.
+            await db.execute(
+                update(PasswordResetToken)
+                .where(
+                    PasswordResetToken.user_id == user.id,
+                    PasswordResetToken.used_at.is_(None),
+                )
+                .values(used_at=utcnow())
+            )
         else:
             raise AppException(
                 400, "RESET_TOKEN_INVALID", "Reset token is not recognized"
