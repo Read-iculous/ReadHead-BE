@@ -240,13 +240,18 @@ async def test_oauth_only_account_sets_first_password_dual_auth(
     assert profile.json()["data"]["has_password"] is False
     assert "google" in profile.json()["data"]["linked_accounts"]
 
-    # First-time set: no current_password in the body.
+    # First-time set: no current_password in the body. The caller's OWN
+    # session is signed out too (owner 2026-12-11) — the fresh password must
+    # be exercised through a fresh sign-in.
     first = await system.http.patch(
         PASSWORD_URL,
         headers=headers,
         json={"new_password": "FirstPass-456!"},
     )
     assert first.status_code == 200
+    assert "sign in" in first.json()["message"].lower()
+    revoked_after_set = await system.http.get("/api/v1/users/me", headers=headers)
+    assert revoked_after_set.status_code == 401
 
     # A supplied current_password is meaningless against a nonexistent
     # secret - ignored rather than rejected (no oracle either way).
@@ -265,21 +270,27 @@ async def test_oauth_only_account_sets_first_password_dual_auth(
         json={"current_password": "Whatever-123!", "new_password": "FirstPass-456!"},
     )
     assert ignored.status_code == 200
+    ignored_revoked = await system.http.get("/api/v1/users/me", headers=second_headers)
+    assert ignored_revoked.status_code == 401
 
-    # The flag flipped and email/password sign-in now works.
-    profile2 = await system.http.get("/api/v1/users/me", headers=second_headers)
-    assert profile2.json()["data"]["has_password"] is True
+    # Email/password sign-in now works and the flag has flipped.
     login = await system.http.post(
         "/api/v1/auth/login",
         json={"email": email, "password": "FirstPass-456!"},
     )
     assert login.status_code == 200
+    fresh_headers = {
+        "Authorization": "Bearer " + login.json()["data"]["access_token"]
+    }
+    profile2 = await system.http.get("/api/v1/users/me", headers=fresh_headers)
+    assert profile2.status_code == 200
+    assert profile2.json()["data"]["has_password"] is True
 
     # From now on the account HAS a password: the change path demands the
     # current secret - missing → 422 (field-attributed), wrong → 401.
     missing = await system.http.patch(
         PASSWORD_URL,
-        headers=headers,
+        headers=fresh_headers,
         json={"new_password": "Rotate-789-ab!"},
     )
     assert missing.status_code == 422
@@ -287,7 +298,7 @@ async def test_oauth_only_account_sets_first_password_dual_auth(
     assert missing.json()["field"] == "current_password"
     wrong = await system.http.patch(
         PASSWORD_URL,
-        headers=headers,
+        headers=fresh_headers,
         json={
             "current_password": "WrongCurrent-1!",
             "new_password": "Rotate-789-ab!",

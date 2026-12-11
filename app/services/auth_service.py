@@ -422,40 +422,34 @@ async def change_password(
     sids: list[UUID] = []
     async with transaction() as db:
         user = await lock_user(db, principal.user_id)
-        if not user.hashed_password:
-            # OAuth-only account: first-time password set (dual-auth, BE-29).
-            # No current secret exists; any supplied current_password is
-            # meaningless and ignored. The session that made the request
-            # (an authenticated OAuth session) is the authority.
-            pass
-        elif data.current_password is None:
-            raise AppException(
-                422,
-                "VALIDATION_ERROR",
-                "Current password is required to change an existing password",
-                "current_password",
-            )
-        elif not await asyncio.to_thread(
-            verify_password,
-            data.current_password.get_secret_value(),
-            user.hashed_password,
-        ):
-            raise AppException(
-                401, "INVALID_CREDENTIALS", "Current password is incorrect"
-            )
-        user.hashed_password = await asyncio.to_thread(hash_password, new_plain)
-        # Revoke every session EXCEPT the calling one; the current session
-        # and its refresh chain stay alive without re-authentication.
-        rows = (
-            await db.scalars(
-                select(AuthSession)
-                .where(
-                    AuthSession.user_id == principal.user_id,
-                    AuthSession.id != principal.session_id,
+        first_time = user.hashed_password is None
+        if not first_time:
+            if data.current_password is None:
+                raise AppException(
+                    422,
+                    "VALIDATION_ERROR",
+                    "Current password is required to change an existing password",
+                    "current_password",
                 )
-                .order_by(AuthSession.id)
-                .with_for_update()
-            )
+            if not await asyncio.to_thread(
+                verify_password,
+                data.current_password.get_secret_value(),
+                user.hashed_password,
+            ):
+                raise AppException(
+                    401, "INVALID_CREDENTIALS", "Current password is incorrect"
+                )
+        user.hashed_password = await asyncio.to_thread(hash_password, new_plain)
+        # Revoke every session EXCEPT the calling one on a normal change; a
+        # FIRST-TIME set (dual-auth) signs the caller out as well (owner
+        # decision 2026-12-11): the fresh password must be exercised through a
+        # fresh sign-in, and the client profile is stale the moment the flag
+        # flips.
+        query = select(AuthSession).where(AuthSession.user_id == principal.user_id)
+        if not first_time:
+            query = query.where(AuthSession.id != principal.session_id)
+        rows = (
+            await db.scalars(query.order_by(AuthSession.id).with_for_update())
         ).all()
         for row in rows:
             if not row.revoked_at:
@@ -477,13 +471,18 @@ async def change_password(
                 actor_user_id=principal.user_id,
                 target_user_id=principal.user_id,
                 action="password_changed",
-                details={"session_kept": str(principal.session_id)},
+                details={"session_kept": None if first_time else str(principal.session_id)},
                 request_id=request_id,
             )
         )
     for sid in sids:
         await redis.mark_session_revoked(str(sid))
         await redis.purge_grace(str(sid))
+    if first_time:
+        return {
+            "data": None,
+            "message": "Password set. Please sign in with your new password.",
+        }
     return {
         "data": None,
         "message": "Password changed. Other devices have been signed out.",
