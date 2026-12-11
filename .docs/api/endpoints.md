@@ -553,7 +553,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 3.9 PATCH `/api/v1/users/me/password` (Change Password — Live since BE-29)
 - **Description**: Change the password of a password account (ADR-022, auth-flow §2.10). The `current_password` is verified with the same constant-time discipline as login (bcrypt under the shared comparison policy; no timing or existence oracle). On success the bcrypt hash is updated and **every `auth_sessions` row of the user EXCEPT the current one is revoked with reason `security`** (mechanism of auth-flow §2.5): all other devices must sign in again, while the calling session and its refresh chain stay alive without re-authentication.
 - **Password rule**: identical to registration — `new_password` accepts 8–72 UTF-8 bytes, NUL (`U+0000`) rejected; complexity (mixed case, digit, symbol) is RECOMMENDED but not server-enforced. Violations return `422 VALIDATION_ERROR` with `field="new_password"` **before** any verification or write.
-- **OAuth-only accounts**: an account without a `hashed_password` (social login only) has no password to change and returns `400 NO_PASSWORD_SET` with guidance pointing to the admin reset-link flow (§9.5) for first-time password setup. No session is revoked. Setting an initial password in-app is out of MVP scope (project-overview §6).
+- **OAuth-only accounts (dual-auth, completed 2026-12-11 — owner validation)**: an account without a `hashed_password` (social login only) SETS its first-time password through this same endpoint by omitting `current_password` — no current secret exists to verify, and a supplied `current_password` is ignored (no oracle either way). The authenticated OAuth session is the authority. After the set, the account signs in with email/password alongside the social provider, and further changes require `current_password` again (missing → `422 VALIDATION_ERROR` with `field="current_password"`, wrong → `401 INVALID_CREDENTIALS`). Revocation semantics are identical in both modes. The former `400 NO_PASSWORD_SET` dead end is retired.
+- **Profile flag**: `GET /users/me` (§3.1) and PATCH-profile responses carry `has_password: boolean` so clients render the first-time-set vs change form without ever receiving the hash.
 - **Audit**: every accepted change writes exactly one `admin_audit_logs` row (`actor_user_id` = `target_user_id` = the user, `action = "password_changed"`, `request_id` from the correlation context — schema §2.16).
 - **Auth**: Required
 - **Request Body**:
@@ -567,8 +568,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```json
   {"data": null, "message": "Password changed. Other devices have been signed out."}
   ```
-- **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password` — no hash change, no revocation; consistent with login §2.2 and change-email §3.5), `400 NO_PASSWORD_SET` (OAuth-only account), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL).
-- **Status**: **Live since BE-29** (see `implementation-status.md`).
+- **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password` — no hash change, no revocation; consistent with login §2.2 and change-email §3.5), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL; missing `current_password` on an account that HAS a password, with `field="current_password"`).
+- **Status**: **Live since BE-29**; dual-auth first-time set completed 2026-12-11 (validation follow-up).
 
 ---
 
@@ -1488,7 +1489,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 9.5 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19, **implemented 2026-11-29**)
 - **Description**: Lets an administrator trigger the same password-reset email a user would receive from "forgot password", backing the admin portal's reset-password-link button. The link/token mechanics, TTL (30 minutes, ADR-021) and revocation semantics are identical to `POST /auth/forgot-password` (§2.7.3): the user sets the new password themselves via `POST /auth/reset-password`; admins never set or view passwords.
 - **Anti-abuse**: Response is neutral regardless of the target's existence/state (same anti-enumeration rule). Shares the per-email resend cap (3/hour) and logs the admin actor for audit. Rate-limited by the shared auth bucket plus the per-email cap.
-- **OAuth-only accounts (Live since BE-19)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email instead informs the user that the account signs in via a social provider and provides a link that lets them set a password for the first time (dual-auth); no reset token is issued against a nonexistent credential. (Dual-auth semantics align with BE-29's `NO_PASSWORD_SET` guidance; the endpoint itself ships with BE-19.)
+- **OAuth-only accounts (dual-auth completed 2026-12-11)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email informs the user that the account signs in via a social provider and directs them to set a first-time password in-app: open ReadHead, sign in with the social account, then Account settings → "Đặt mật khẩu" (dual-auth, `PATCH /users/me/password` §3.9 with no `current_password`). No reset token is issued against a nonexistent credential.
 - **Privacy guard**: No per-user usage or reading data is revealed by this endpoint.
 - **Audit**: a successful dispatch writes one `admin_audit_logs` row (`actor_user_id`, `target_user_id`, `action = password_reset_link_sent`, `request_id` = HTTP correlation id) alongside the existing log line — see §9.6. (Live since BE-27)
 - **Auth**: Required (Role `admin`)

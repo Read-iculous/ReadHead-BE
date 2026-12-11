@@ -412,23 +412,30 @@ async def reset_password(data: ResetPasswordRequest) -> dict:
 async def change_password(
     principal: Principal, data, request_id: str | None
 ) -> dict:
-    """Verify the current secret, rehash and revoke every other session (§3.9)."""
+    """Verify the current secret, rehash and revoke every other session (§3.9).
+
+    Dual-auth (BE-29): an OAuth-only account (no password) uses this same
+    endpoint to SET a first-time password - no current secret exists to
+    verify, so `current_password` may be omitted and is ignored if present.
+    """
     new_plain = data.new_password.get_secret_value()
     sids: list[UUID] = []
     async with transaction() as db:
         user = await lock_user(db, principal.user_id)
         if not user.hashed_password:
-            # OAuth-only account: no password exists to change; the admin
-            # reset-link flow (§9.5) sets an initial password instead.
+            # OAuth-only account: first-time password set (dual-auth, BE-29).
+            # No current secret exists; any supplied current_password is
+            # meaningless and ignored. The session that made the request
+            # (an authenticated OAuth session) is the authority.
+            pass
+        elif data.current_password is None:
             raise AppException(
-                400,
-                "NO_PASSWORD_SET",
-                "This account signs in via a social provider. Use the "
-                "password reset link flow to set an initial password.",
+                422,
+                "VALIDATION_ERROR",
+                "Current password is required to change an existing password",
+                "current_password",
             )
-        # Bcrypt verification under the shared constant-time policy; the
-        # rehash only happens after the current secret is confirmed.
-        if not await asyncio.to_thread(
+        elif not await asyncio.to_thread(
             verify_password,
             data.current_password.get_secret_value(),
             user.hashed_password,

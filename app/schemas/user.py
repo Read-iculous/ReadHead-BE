@@ -116,9 +116,14 @@ class UserUpdateRequest(RequestModel):
 
 
 class PasswordChangeRequest(RequestModel):
-    """Change-password request; new_password follows the registration rule (§3.9)."""
+    """Change-password request; new_password follows the registration rule (§3.9).
 
-    current_password: SecretStr = Field(min_length=1, max_length=72)
+    `current_password` is required only when the account already HAS a
+    password. OAuth-only accounts (dual-auth, BE-29) omit it to set a
+    first-time password - the service enforces the conditional rule.
+    """
+
+    current_password: SecretStr | None = Field(None, min_length=1, max_length=72)
     new_password: SecretStr = Field(min_length=8, max_length=72)
 
     @field_validator("current_password", "new_password")

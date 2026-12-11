@@ -47,6 +47,10 @@ async def get_profile(principal: Principal) -> dict:
                 )
             ).all()
         )
+        # Dual-auth UI (BE-29): the portal needs to know whether a password
+        # exists (change flow) or not (first-time set flow) without ever
+        # receiving the hash itself.
+        result["has_password"] = user.hashed_password is not None
         return {"data": result}
 
 
@@ -103,6 +107,7 @@ async def update_profile(principal: Principal, data: UserUpdateRequest) -> dict:
             user.full_name = data.full_name
             user.updated_at = utcnow()
         body = public(user, USER_FIELDS)
+        body["has_password"] = user.hashed_password is not None
         if user.pending_email:
             # The profile reports the pending new one while a change is in
             # flight (endpoints §3.5 response note).

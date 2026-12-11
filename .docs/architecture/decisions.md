@@ -299,8 +299,8 @@
 - **Decision**:
   1. The current password is verified **constant-time** (same discipline as login: bcrypt under the shared comparison policy; no timing or existence oracles).
   2. On success, **every other `auth_sessions` row of the user is revoked with reason `security`** while the **current session is kept alive** â€” the calling device stays signed in; all other devices must log in again.
-  3. OAuth-only accounts (NULL `hashed_password`) receive **`400 NO_PASSWORD_SET`**; they have no password to change, and setting an initial password in-app is out of MVP scope (admin reset-link path only).
-- **Consequences**: Stolen sessions on other devices are cut off immediately without disturbing the legitimate caller; OAuth-only users get an explicit domain error instead of a generic failure. See `.docs/technical/auth-flow.md` Â§2.10.
+  3. OAuth-only accounts (NULL `hashed_password`) SET a first-time password through the same endpoint with no `current_password` (dual-auth, completed 2026-12-11 â€” supersedes the original out-of-MVP-scope stance); the authenticated OAuth session is the authority, and the former `400 NO_PASSWORD_SET` is retired.
+- **Consequences**: Stolen sessions on other devices are cut off immediately without disturbing the legitimate caller; OAuth-only users set their first password in-app (dual-auth); a missing `current_password` on an account that HAS a password is a field-attributed `422 VALIDATION_ERROR`. See `.docs/technical/auth-flow.md` Â§2.10.
 
 
 ## User-ID flow activation â€” owner decision, 2026-12-05
@@ -310,14 +310,14 @@ The owner requested disabling the previous auth flow. Default development runtim
 ---
 
 ## ADR-023: Any-Model Support & Custom OpenAI-Compatible Provider (BE-33, 2026-12-06)
-- **Status**: Accepted — implemented (BE-33)
+- **Status**: Accepted ï¿½ implemented (BE-33)
 - **Context**: The BE-31 per-provider model whitelist (`SUPPORTED_MODELS`, `400 UNSUPPORTED_MODEL`) aged badly: every new provider release (and every aggregator model id) required a code change and redeploy, and users with access to newer models were blocked by their own backend. The owner requested that the LLM gateway support "every model", with a live connection test before accepting a custom configuration.
 - **Decision**:
   1. **Drop the model whitelist**: any non-blank model name (<= 200 characters, NUL-free) is accepted and dispatched as-is. Unknown/deprecated models surface from upstream as `502 UPSTREAM_AI_ERROR` carrying the provider's message (the pre-existing BE-31 mapping); `400 UNSUPPORTED_MODEL` is retired.
   2. **Add the `custom` provider**: an OpenAI-compatible endpoint supplied by the user (`base_url`, stored next to the AES-256-GCM encrypted key, unique per user via the existing `(user_id, provider)` constraint) plus a `model` required at save time. `base_url` is schema-validated (absolute http(s), no embedded credentials, <= 512 chars) and enforced by a DB CHECK constraint (required for `custom`, NULL for built-ins).
-  3. **Acceptance by live probe**: storing a custom key runs `GET {base_url}/models` (auth + reachability) AND a one-token completion probe of the declared model; any failure keeps the vault untouched (`400 KEY_VALIDATION_FAILED`). `POST /api-keys/test` runs the same probes without writing, falling back to stored credentials for omitted fields — it powers the extension's "Test connection" button.
+  3. **Acceptance by live probe**: storing a custom key runs `GET {base_url}/models` (auth + reachability) AND a one-token completion probe of the declared model; any failure keeps the vault untouched (`400 KEY_VALIDATION_FAILED`). `POST /api-keys/test` runs the same probes without writing, falling back to stored credentials for omitted fields ï¿½ it powers the extension's "Test connection" button.
   4. **Custom has no default model**: `DEFAULT_MODELS["custom"]` is `None`; settings switches to `custom` without an explicit `default_model` return `422 VALIDATION_ERROR` (`field="default_model"`), identically for PATCH and sync push.
 - **Consequences**:
   - *Pros*: future models work with zero backend changes; aggregators (OpenRouter, Groq), local runtimes (Ollama, vLLM, LiteLLM) and self-hosted gateways are first-class; the probe guarantees a stored custom configuration actually served a completion.
-  - *Cons*: model-name typos now surface as `502` after dispatch (slightly later than the old `400` before admission; the AI-bucket slot is still consumed); one custom endpoint per user; the SSRF surface grows by the user's own endpoint — accepted because BYOK means the endpoint is the user's own gateway (endpoints.md 10.7).
+  - *Cons*: model-name typos now surface as `502` after dispatch (slightly later than the old `400` before admission; the AI-bucket slot is still consumed); one custom endpoint per user; the SSRF surface grows by the user's own endpoint ï¿½ accepted because BYOK means the endpoint is the user's own gateway (endpoints.md 10.7).
   - *Migration*: `0013_custom_provider_support` adds `user_api_keys.base_url`, widens the provider CHECK, and widens `user_settings.default_model` 100 -> 200.
