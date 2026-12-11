@@ -68,3 +68,27 @@ async def test_dispatch_unconfigured_never_schedules(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(email_service, "configured", lambda: False)
     assert email_service.dispatch("verification", "a@b.co", "token") is False
     assert not email_service._tasks
+
+
+async def test_dispatch_oauth_linked_names_provider_and_schedules(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§10.6: the owner notification carries the provider name and schedules."""
+    sent = []
+
+    async def capture(to: str, subject: str, html: str) -> bool:
+        sent.append((to, subject, html))
+        return True
+
+    monkeypatch.setattr(email_service, "send_email", capture)
+    assert email_service.dispatch("oauth_linked", "a@b.co", provider="github")
+    await next(iter(email_service._tasks))
+    to, subject, html = sent[0]
+    assert to == "a@b.co"
+    assert "provider was linked" in subject
+    assert "Github" in html
+
+    # Unknown provider still yields a coherent, non-empty name.
+    assert email_service.dispatch("oauth_linked", "a@b.co")
+    await next(iter(email_service._tasks))
+    assert "An external" in sent[1][2]

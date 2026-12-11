@@ -742,6 +742,7 @@ async def oauth(provider: str, raw: str, device: str | None) -> dict:
         raise AppException(
             401, "TOKEN_INVALID", "Provider authentication failed"
         ) from exc
+    notify_new_provider: str | None = None  # §10.6 owner notification, post-commit
     async with transaction() as db:
         account = await db.scalar(
             select(OAuthAccount).where(
@@ -776,21 +777,35 @@ async def oauth(provider: str, raw: str, device: str | None) -> dict:
                 stamp = await sync_stamp(db, user.id)
                 db.add(UserSetting(user_id=user.id, updated_at=stamp))
             user.is_verified = True
-            await db.execute(
+            inserted = await db.scalar(
                 insert(OAuthAccount)
                 .values(user_id=user.id, provider=provider, provider_user_id=pid)
                 .on_conflict_do_nothing(index_elements=["provider", "provider_user_id"])
+                .returning(OAuthAccount.user_id)
             )
-            linked = await db.scalar(
-                select(OAuthAccount).where(
-                    OAuthAccount.provider == provider,
-                    OAuthAccount.provider_user_id == pid,
+            if inserted is None:
+                # Lost a concurrent race for this identity — it must be the
+                # same user's row, otherwise the identity is taken.
+                linked = await db.scalar(
+                    select(OAuthAccount).where(
+                        OAuthAccount.provider == provider,
+                        OAuthAccount.provider_user_id == pid,
+                    )
                 )
-            )
-            if linked is None or linked.user_id != user.id:
-                raise AppException(
-                    401, "TOKEN_INVALID", "Provider identity is already linked"
-                )
+                if linked is None or linked.user_id != user.id:
+                    raise AppException(
+                        401, "TOKEN_INVALID", "Provider identity is already linked"
+                    )
+            elif not created:
+                # §10.6: a NEW provider identity attached to a PRE-EXISTING
+                # account is exactly the silent-takeover vector — the owner
+                # gets a notification email as soon as the link commits.
+                notify_new_provider = user.email
         if user is None:
             raise AppException(401, "TOKEN_INVALID", "Provider account is unavailable")
-        return await issue_session(db, user, device)
+        session = await issue_session(db, user, device)
+    if notify_new_provider is not None:
+        email_service.dispatch(
+            "oauth_linked", notify_new_provider, provider=provider
+        )
+    return session

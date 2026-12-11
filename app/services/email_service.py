@@ -110,7 +110,9 @@ def _track(task: asyncio.Task) -> None:
     task.add_done_callback(_tasks.discard)
 
 
-def dispatch(kind: str, to: str, token: str | None = None) -> bool:
+def dispatch(
+    kind: str, to: str, token: str | None = None, provider: str | None = None
+) -> bool:
     """Schedule one email without blocking the HTTP response.
 
     Returns whether a dispatch was initiated (Resend configured); the actual
@@ -146,6 +148,19 @@ def dispatch(kind: str, to: str, token: str | None = None) -> bool:
             "sign-in as well."
         )
         html = _wrap(body, "Set my password", link)
+    elif kind == "oauth_linked":
+        # §10.6 anti-takeover: a NEW provider identity attached to an existing
+        # account must be visible to the legitimate owner. No token, no CTA
+        # beyond the app itself.
+        link = get_settings().app_base_url
+        provider_name = (provider or "an external").capitalize()
+        subject = "A new sign-in provider was linked to your account"
+        body = (
+            f"Your ReadHead account can now also be signed into with "
+            f"{provider_name}. If this was not you, reset your password "
+            "immediately and contact support."
+        )
+        html = _wrap(body, "Open ReadHead", link)
     else:  # pragma: no cover - internal guard against unknown kinds
         logger.error("email_dispatch_unknown_kind")
         return False

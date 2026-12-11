@@ -345,8 +345,17 @@ async def test_quiz_rejects_non_integer_answer_at_http_boundary(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["google", "github"])
 async def test_oauth_new_account_linking_repeat_login_and_suspension(
-    system, wire, provider
+    system, wire, provider, monkeypatch
 ) -> None:
+    from app.services import email_service
+
+    captures = []
+
+    def capture(kind: str, to: str, token=None, provider=None):
+        captures.append((kind, to, provider))
+        return True
+
+    monkeypatch.setattr(email_service, "dispatch", capture)
     email = f"oauth-{uuid4().hex}@example.com"
     system.emails.append(email)
     if provider == "google":
@@ -361,6 +370,8 @@ async def test_oauth_new_account_linking_repeat_login_and_suspension(
     assert first.status_code == 200
     second = await system.http.post(f"/api/v1/auth/oauth/{provider}", json=payload)
     assert second.status_code == 200
+    # A first-time account and a repeat login are NOT new links — no §10.6 mail.
+    assert not [c for c in captures if c[0] == "oauth_linked"]
     async with system.db.begin() as db:
         user = await db.scalar(select(User).where(User.email == email))
         assert user.hashed_password is None and user.is_verified
@@ -387,8 +398,17 @@ async def test_oauth_new_account_linking_repeat_login_and_suspension(
 
 @pytest.mark.asyncio
 async def test_oauth_verified_email_links_existing_password_account(
-    system, wire
+    system, wire, monkeypatch
 ) -> None:
+    from app.services import email_service
+
+    captures = []
+
+    def capture(kind: str, to: str, token=None, provider=None):
+        captures.append((kind, to, provider))
+        return True
+
+    monkeypatch.setattr(email_service, "dispatch", capture)
     account = await system.account()
     wire.google.update(email=account["email"], sub=uuid4().hex)
     response = await system.http.post(
@@ -399,6 +419,12 @@ async def test_oauth_verified_email_links_existing_password_account(
     profile = await system.http.get("/api/v1/users/me", headers=headers)
     assert profile.json()["data"]["id"] == account["id"]
     assert profile.json()["data"]["linked_accounts"] == ["google"]
+    # §10.6: linking a NEW provider identity onto a pre-existing password
+    # account must notify the legitimate owner exactly once (the verification
+    # mail from account() is unrelated noise).
+    assert [c for c in captures if c[0] == "oauth_linked"] == [
+        ("oauth_linked", account["email"], "google")
+    ]
 
 
 @pytest.mark.asyncio
