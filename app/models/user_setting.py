@@ -35,7 +35,7 @@ class UserSetting(Identity, Updated, Base):
         String(50), default="gemini", server_default="gemini"
     )
     default_model: Mapped[str] = mapped_column(
-        String(200), default="gemini-1.5-flash", server_default="gemini-1.5-flash"
+        String(200), default="gemini-3.5-flash-lite", server_default="gemini-3.5-flash-lite"
     )
     target_language: Mapped[str] = mapped_column(
         String(10), default="vi", server_default="vi"

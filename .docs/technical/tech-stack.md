@@ -26,7 +26,7 @@
 ## 3. External AI Integration
 | Provider | Integration Method | Supported Models |
 |---|---|---|
-| **Google Gemini** | Google GenAI SDK / Async HTTP | Any Gemini model (suggestions: `gemini-2.0-flash`, `gemini-1.5-flash`, `gemini-1.5-pro`) |
+| **Google Gemini** | Google GenAI SDK / Async HTTP | Any Gemini model (suggestions: `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`; 1.x/2.x are no longer granted to new Google accounts) |
 | **OpenAI** | Official `openai` Python SDK (Async) | Any OpenAI model (suggestions: `gpt-4o-mini`, `gpt-4o`) |
 | **Anthropic** | Official `anthropic` Python SDK (Async) | Any Claude model (suggestions: `claude-3-5-sonnet`, `claude-3-haiku`) |
 | **Custom (BE-33)** | `openai` Python SDK with a user-supplied `base_url` | Any model the endpoint serves — OpenRouter, Groq, Ollama, vLLM, LiteLLM… |

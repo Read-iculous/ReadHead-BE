@@ -64,7 +64,7 @@ def test_settings_pair_valid_and_provider_switch_auto_resets_model() -> None:
     values = settings_values(row(), {"default_model": "gpt-4o"})
     assert values["default_model"] == "gpt-4o"
     switched = settings_values(row(), {"default_provider": "gemini"})
-    assert switched["default_model"] == "gemini-1.5-flash"
+    assert switched["default_model"] == "gemini-3.5-flash-lite"
 
 
 def test_settings_cross_provider_model_is_accepted_since_be33() -> None:
