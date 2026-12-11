@@ -54,6 +54,13 @@ def provider_error(exc: Exception, midstream: bool = False) -> AppException:
         return AppException(
             400, "KEY_VALIDATION_FAILED", "Provider rejected the configured API key"
         )
+    if status == 400 and "api key" in _provider_message(exc).lower():
+        # Google signals an invalid credential with 400 "API key not valid"
+        # (NOT 401) — real-E2E discovery: without this branch a typo'd key
+        # surfaced as 502 "temporarily unreachable" on the Test-Key probe.
+        return AppException(
+            400, "KEY_VALIDATION_FAILED", "Provider rejected the configured API key"
+        )
     if status in {400, 404} and "model" in _provider_message(exc).lower():
         # Upstream unknown-model/deprecated-model rejection (BE-31): still
         # `502 UPSTREAM_AI_ERROR`, but carrying the provider's message so

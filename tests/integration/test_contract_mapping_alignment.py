@@ -167,7 +167,7 @@ async def test_settings_valid_pair_updates_and_provider_switch_resets_model(
         json=dict(version=2, default_provider="gemini"),
     )
     assert switched.status_code == 200
-    assert switched.json()["data"]["default_model"] == "gemini-1.5-flash"
+    assert switched.json()["data"]["default_model"] == "gemini-3.5-flash-lite"
 
 
 @pytest.mark.asyncio

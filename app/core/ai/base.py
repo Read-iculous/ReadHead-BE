@@ -59,6 +59,24 @@ class BaseAIProvider(ABC):
             )
         return text
 
+    async def probe_model(self, model: str) -> None:
+        """Confirm a specific model actually serves requests (BE-33).
+
+        Default implementation drains a minimal ping generation through this
+        adapter's own streaming pipeline, so unknown or unsupported model names
+        surface through the standard provider-error mapping. Adapters may
+        override with a cheaper probe (the OpenAI adapter uses a one-token
+        completion). The connection test calls this for every provider.
+        """
+        stream = self.generate_stream(
+            [{"role": "user", "content": "ping"}], model
+        )
+        try:
+            async for _ in stream:
+                pass
+        finally:
+            await shielded_cleanup(stream.aclose)
+
     @abstractmethod
     async def validate_key(self) -> bool:
         """Perform a low-cost authentication check without saving invalid keys."""

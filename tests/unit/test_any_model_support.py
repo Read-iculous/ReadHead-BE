@@ -14,6 +14,14 @@ from app.core.ai.openai_adapter import OpenAIProvider
 from app.core.exceptions import AppException
 from app.schemas.api_key import ApiKeyCreateRequest, ConnectionTestRequest
 from app.schemas.user import UserSettingUpdateRequest
+from tests.integration.provider_wire import ProviderWire
+
+
+@pytest.fixture
+def wire(monkeypatch: pytest.MonkeyPatch) -> ProviderWire:
+    fixture = ProviderWire()
+    fixture.install(monkeypatch)
+    return fixture
 
 
 def test_every_provider_has_a_routing_entry() -> None:
@@ -175,3 +183,60 @@ def test_settings_schema_accepts_custom_provider() -> None:
 def test_settings_schema_still_rejects_unknown_providers() -> None:
     with pytest.raises(ValidationError):
         UserSettingUpdateRequest(version=1, default_provider="openrouter")
+
+
+def test_every_provider_exposes_probe_model() -> None:
+    """Connection-test probe (BE-33) must exist on every routed adapter."""
+    for name in ("openai", "gemini", "claude"):
+        provider = ProviderFactory.create(name, "test-key")
+        assert callable(getattr(provider, "probe_model"))
+    custom = ProviderFactory.create(
+        "custom", "sk-test", "https://wire-custom.test/v1"
+    )
+    assert callable(getattr(custom, "probe_model"))
+
+
+@pytest.mark.asyncio
+async def test_default_probe_model_drains_gemini_stream(
+    wire: ProviderWire,
+) -> None:
+    """Gemini has no one-token completion; the default probe streams a ping."""
+    from app.core.ai.gemini_adapter import GeminiProvider
+
+    provider = GeminiProvider("test-key")
+    await provider.probe_model("test-model")
+    assert any(
+        call["host"] == "generativelanguage.googleapis.com"
+        and call["method"] == "POST"
+        for call in wire.calls
+    )
+
+
+@pytest.mark.asyncio
+async def test_default_probe_model_drains_claude_stream(
+    wire: ProviderWire,
+) -> None:
+    """Claude likewise uses the default ping-stream probe."""
+    from app.core.ai.claude_adapter import ClaudeProvider
+
+    provider = ClaudeProvider("test-key")
+    await provider.probe_model("test-model")
+    assert any(
+        call["host"] == "api.anthropic.com" and call["method"] == "POST"
+        for call in wire.calls
+    )
+
+
+@pytest.mark.asyncio
+async def test_default_probe_model_surfaces_unknown_model(
+    wire: ProviderWire,
+) -> None:
+    """A rejected model name maps through the shared provider-error registry."""
+    from app.core.ai.claude_adapter import ClaudeProvider
+
+    wire.status = 404
+    wire.error_message = "Model test-model not found"
+    provider = ClaudeProvider("test-key")
+    with pytest.raises(AppException) as exc_info:
+        await provider.probe_model("test-model")
+    assert exc_info.value.code == "UPSTREAM_AI_ERROR"

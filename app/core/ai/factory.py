@@ -12,7 +12,7 @@ from app.core.exceptions import AppException
 # These are only the fallback defaults used when the user has not picked one.
 DEFAULT_MODELS: dict[str, str | None] = {
     "openai": "gpt-4o-mini",
-    "gemini": "gemini-1.5-flash",
+    "gemini": "gemini-3.5-flash-lite",
     "claude": "claude-3-5-sonnet-latest",
     # A custom endpoint has no universal default; the user must pick the
     # model validated by the connection probe (see api_key_service).

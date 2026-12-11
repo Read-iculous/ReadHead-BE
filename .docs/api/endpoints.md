@@ -1,4 +1,4 @@
-﻿# API Endpoints Specification
+# API Endpoints Specification
 
 > **Luồng hiện tại (2026-12-05): User ID only.** `DEV_USER_ID_AUTH_ENABLED=true` là mặc định trong cấu hình development. API nghiệp vụ chỉ nhận `X-User-ID: <UUID user active>`; không fallback sang Bearer. Các route `/api/v1/auth/*` (login/register/OAuth/refresh/logout/verify/reset) không được đăng ký trong chế độ này. Swagger dùng header X-User-ID, không có nút Bearer cho các API này. JWT secret không bắt buộc khi dùng luồng mới. Mã JWT/OAuth cũ được giữ để rollback: đặt flag false, cấu hình JWT secret rồi restart. Chế độ User ID vẫn chỉ dành cho local development.
 
@@ -334,7 +334,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   {
     "data": {
       "default_provider": "gemini",
-      "default_model": "gemini-1.5-flash",
+      "default_model": "gemini-3.5-flash-lite",
       "target_language": "vi",
       "ui_language": "vi",
       "explanation_level": "standard",
@@ -397,7 +397,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "data": {
       "id": "b3c639fa-3d6a-4d8f-a4d3-ad10456789ab",
       "default_provider": "gemini",
-      "default_model": "gemini-1.5-flash",
+      "default_model": "gemini-3.5-flash-lite",
       "target_language": "vi",
       "explanation_level": "standard",
       "presentation_mode": "side_panel",
@@ -470,7 +470,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
         {
           "date": "2026-11-21",
           "provider": "gemini",
-          "model": "gemini-1.5-flash",
+          "model": "gemini-3.5-flash-lite",
           "request_count": 12,
           "input_tokens": 8430,
           "output_tokens": 2711
@@ -694,7 +694,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "content_type": "html_article", // "html_article" | "pdf_text"
     "user_prompt": "Explain this concept in simple terms", // Max 2,000 bytes UTF-8
     "provider": "gemini",
-    "model": "gemini-1.5-flash",
+    "model": "gemini-3.5-flash-lite",
     "bypass_protection": false, // Set true only if user confirmed override
     "ephemeral_history": [ // Optional: Multi-turn chat context exclusively for Privacy Mode (Max 10 messages, max 16KB UTF-8)
       { "role": "user", "content": "Previous question..." },
@@ -730,7 +730,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     4. **`event: done` is emitted ONLY AFTER database commit succeeds**:
        ```text
        event: done
-       data: {"message_id": "uuid", "finish_reason": "stop", "total_tokens": 4213, "input_tokens": 3120, "output_tokens": 1093, "provider": "gemini", "model": "gemini-1.5-flash", "is_grounded": true, "uncertainty_flag": false, "grounding_notes": "Grounding verified against page context p-14"}
+       data: {"message_id": "uuid", "finish_reason": "stop", "total_tokens": 4213, "input_tokens": 3120, "output_tokens": 1093, "provider": "gemini", "model": "gemini-3.5-flash-lite", "is_grounded": true, "uncertainty_flag": false, "grounding_notes": "Grounding verified against page context p-14"}
        ```
        - **Usage metadata**: `total_tokens` remains as today; `input_tokens` and `output_tokens` are added. All three are **null when the provider does not return usage metadata** in its terminal frame (OpenAI requires `stream_options.include_usage`, Anthropic reports usage on the `message_delta` frame, Gemini provides `usageMetadata`); nulls are preserved, never fabricated (existing nullable `total_tokens` behavior is unchanged). (Implemented — BE-20: `input_tokens`/`output_tokens` are parsed from the providers' terminal frames and `total_tokens` is their sum when both exist; when metadata is absent all three stay `null`. Trailing chunks a provider emits after `finish_reason` are absorbed and never relayed.)
        - `finish_reason` comes from the provider terminal frame: OpenAI `stop` / `length`, Claude `end_turn` or `stop_sequence` → `stop` and `max_tokens` / `model_context_window_exceeded` → `length`, Gemini `STOP` → `stop` and `MAX_TOKENS` → `length`.

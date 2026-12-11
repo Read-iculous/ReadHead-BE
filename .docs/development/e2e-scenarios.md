@@ -173,7 +173,7 @@ never receives raw pointer events — only the aggregated signals above.
 | USR-05 | Email change wrong password | PATCH with wrong `current_password` | `401 INVALID_CREDENTIALS`; email unchanged | ✅ |
 | USR-06 | Email change duplicate | PATCH to an existing email | `409 EMAIL_ALREADY_EXISTS` | ✅ `1d6ac289` |
 | USR-07 | Delete account | `DELETE $B/users/me` `{"confirmation":"DELETE_ACCOUNT","password":"$PASS"}` (disposable account!) | `204`; login → `401`; user data cascaded away (DB check); Redis quizzes removed | ✅ `93fcc458` |
-| USR-08 | Onboarding defaults | fresh account: `GET $B/users/me/settings` | `default_provider:"gemini"` + `default_model:"gemini-1.5-flash"` (column default), `data_protection_mode:true`, `privacy_mode_enabled:false`, `personalization_consent:false`, `version:1` | ✅ `858f1e63` |
+| USR-08 | Onboarding defaults | fresh account: `GET $B/users/me/settings` | `default_provider:"gemini"` + `default_model:"gemini-3.5-flash-lite"` (column default since migration 0016; the 2026-12-09 run `858f1e63` predates it and saw `gemini-1.5-flash`), `data_protection_mode:true`, `privacy_mode_enabled:false`, `personalization_consent:false`, `version:1` | ✅ `858f1e63` |
 | USR-09 | Settings read | `GET $B/users/me/settings` | `200`; full settings shape per §3.3 | ✅ |
 | USR-10 | Settings happy update | `PATCH` `{"version":<current>,"ui_language":"en"}` | `200`; `version` incremented | ✅ `d2d58439` |
 | USR-11 | Settings stale version (BE-32) | PATCH with `version` far in future | `409 SETTINGS_VERSION_CONFLICT` + `client_version` + `server_record` (server row) | ✅ `40696d8f` |
