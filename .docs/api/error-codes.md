@@ -111,7 +111,7 @@ Token semantics: unknown/already-consumed → `*_INVALID`; known-but-past-expiry
 ### 2.8 Rate Limiting & Concurrency (`429` — Platform Ops & Guardrails)
 | HTTP Status | Error Code | Description | Status |
 |---|---|---|---|
-| `429` | `RATE_LIMIT_EXCEEDED` | Request rate limit exceeded for IP or user | Live |
+| `429` | `RATE_LIMIT_EXCEEDED` | Request rate limit exceeded for IP or user. On `POST /auth/login` also the per-account lockout: six failed password checks for one address inside a 15-minute window lock that address (`Retry-After` = remaining lock seconds) — see endpoints §2.2 | Live |
 | `429` | `STREAM_CONCURRENCY_EXCEEDED` | Maximum active concurrent SSE streams exceeded (max 2 active streams per user); the response carries a `Retry-After` header (value `30` — the slot lease TTL in seconds) indicating when a slot is expected to free up (endpoints §5.2) | Live |
 
 ---

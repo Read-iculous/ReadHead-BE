@@ -17,7 +17,12 @@ from app.core.auth import Principal
 from app.core.config import get_settings
 from app.core.database import transaction
 from app.core.exceptions import AppException
-from app.core.limiter import enforce_email_budget
+from app.core.limiter import (
+    clear_login_failures,
+    enforce_email_budget,
+    enforce_login_lockout,
+    record_login_failure,
+)
 from app.core.security import (
     decode_token,
     hash_password,
@@ -157,6 +162,7 @@ async def issue_session(db: AsyncSession, user: User, device: str | None) -> dic
 
 async def login(data: UserLoginRequest, device: str | None) -> dict:
     """Verify credentials without revealing whether an email exists."""
+    await enforce_login_lockout(data.email)
     async with transaction() as db:
         user = await db.scalar(
             select(User).where(User.email == data.email.strip().casefold())
@@ -166,6 +172,7 @@ async def login(data: UserLoginRequest, device: str | None) -> dict:
             verify_password, data.password.get_secret_value(), hashed
         )
         if not user or not user.hashed_password or not valid:
+            await record_login_failure(data.email)
             raise AppException(
                 401, "INVALID_CREDENTIALS", "Incorrect email or password"
             )
@@ -180,7 +187,9 @@ async def login(data: UserLoginRequest, device: str | None) -> dict:
                 "Verify your email address before signing in",
                 can_resend=True,
             )
-        return await issue_session(db, user, device)
+        pair = await issue_session(db, user, device)
+    await clear_login_failures(data.email)
+    return pair
 
 
 async def email_for_principal(principal: Principal) -> str | None:

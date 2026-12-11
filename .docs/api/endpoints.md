@@ -179,6 +179,7 @@ All paginated list endpoints share one convention:
   }
   ```
 - **Status**: the `403 EMAIL_NOT_VERIFIED` login gate described above is **Live since BE-19**.
+- **Per-account lockout (Live since the F-L1 validation fix, 2026-12-11)**: six failed credential checks for one address (existing or unknown — DUMMY_HASH misses count too) inside a 15-minute window lock that address: attempts return `429 RATE_LIMIT_EXCEEDED` with a `Retry-After` equal to the remaining window, checked BEFORE any bcrypt work, even with the correct password. A successful login clears the counter. This is independent of the 60/min per-IP `auth` bucket. Key: `loginfail:{sha256(casefolded email)}` in Redis; Redis outage degrades to the bounded process-local fallback (fail-open on read, best-effort counting).
 
 ### 2.3 POST `/api/v1/auth/oauth/google`
 - Provider responses are validated before account lookup/writes: bounded string subject/email, explicit verified flag, numeric expiry, matching audience and trusted issuer. Malformed identity payloads return `401 TOKEN_INVALID`, never a database/attribute error.
