@@ -118,10 +118,17 @@ class OperationalMiddleware:
                     )
                 )
                 cfg = get_settings()
+                if path.startswith("/api/v1/api-keys/test") or (
+                    path.startswith("/api/v1/api-keys/") and path.endswith("/validate")
+                ):
+                    # §10.8: the validate ping hits external providers and must
+                    # not become a free oracle — dedicated stricter bucket.
+                    group = "validate"
                 limit = {
                     "auth": cfg.auth_requests_per_minute,
                     "ai": cfg.ai_requests_per_minute,
                     "api": cfg.api_requests_per_minute,
+                    "validate": cfg.validate_requests_per_minute,
                 }[group]
                 identity = request.client.host if request.client else "unknown"
                 if path.rstrip("/") not in PUBLIC_AUTH_PATHS and uid:

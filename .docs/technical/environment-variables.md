@@ -126,6 +126,7 @@ CORS_ORIGINS=chrome-extension://*,http://localhost:3000,http://localhost:5173,ht
 AUTH_REQUESTS_PER_MINUTE=20
 AI_REQUESTS_PER_MINUTE=30
 API_REQUESTS_PER_MINUTE=120
+VALIDATE_REQUESTS_PER_MINUTE=12
 
 # Transactional Email (Resend) — required for email verification & password reset
 # Get an API key at https://resend.com; the key itself goes here only, never in docs.

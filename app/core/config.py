@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     auth_requests_per_minute: int = Field(20, ge=1)
     ai_requests_per_minute: int = Field(30, ge=1)
     api_requests_per_minute: int = Field(120, ge=1)
+    validate_requests_per_minute: int = Field(12, ge=1)
     resend_api_key: SecretStr = SecretStr("")
     mail_from_address: str = ""
     app_base_url: str = ""

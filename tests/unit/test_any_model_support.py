@@ -92,6 +92,37 @@ def test_custom_key_rejects_embedded_credentials() -> None:
         )
 
 
+def test_ssrf_guard_blocks_loopbase_and_metadata_hosts() -> None:
+    """SSRF guard (§10.7): loopback/metadata endpoints are never accepted."""
+    for url in (
+        "http://localhost:8000/v1",
+        "http://127.0.0.1:9000/v1",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]:9000/v1",
+        "http://0.0.0.0:9000/v1",
+    ):
+        with pytest.raises(ValidationError):
+            ConnectionTestRequest(
+                provider="custom", api_key="sk-custom-test-key", base_url=url
+            )
+
+
+def test_ssrf_guard_allows_public_and_lan_gateways() -> None:
+    """BYOK users probe their own infrastructure: LAN + public hosts stay OK,
+    and unresolvable hostnames pass (surfaced later as unreachable)."""
+    ConnectionTestRequest(
+        provider="custom", api_key="sk-custom-test-key", base_url="https://api.example.com/v1"
+    )
+    ConnectionTestRequest(
+        provider="custom", api_key="sk-custom-test-key", base_url="http://192.168.1.50:8000/v1"
+    )
+    ConnectionTestRequest(
+        provider="custom",
+        api_key="sk-custom-test-key",
+        base_url="http://wire-custom-does-not-resolve.test/v1",
+    )
+
+
 def test_base_url_rejected_for_builtin_providers() -> None:
     with pytest.raises(ValidationError):
         ApiKeyCreateRequest(

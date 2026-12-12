@@ -1,5 +1,7 @@
 """Vault inputs; public responses contain only masked key hints."""
 
+import ipaddress
+import socket
 from urllib.parse import urlparse
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -7,11 +9,39 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from app.schemas.common import Provider, RequestModel, validate_postgres_text
 
 
+def blocked_custom_endpoint_host(host: str) -> bool:
+    """SSRF guard (§10.7): reject endpoints in the non-routable danger zone.
+
+    Loopback, link-local (incl. the cloud-metadata address 169.254.169.254)
+    and unspecified addresses are never legitimate user gateways. LAN
+    gateways (RFC1918, e.g. a self-hosted vLLM/LiteLLM) stay allowed — the
+    BYOK model means the user probes their own infrastructure. An
+    unresolvable hostname is NOT blocked here: it surfaces later through the
+    normal upstream-error mapping as an unreachable provider.
+    """
+    lowered = host.lower().rstrip(".")
+    if lowered == "localhost" or lowered.endswith(".localhost"):
+        return True
+    try:
+        infos = socket.getaddrinfo(lowered, None, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        return False
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(info[4][0])
+        except ValueError:  # pragma: no cover - getaddrinfo returns IPs
+            continue
+        if address.is_loopback or address.is_link_local or address.is_unspecified:
+            return True
+    return False
+
+
 def normalize_base_url(value: str) -> str:
     """Normalize a user-supplied OpenAI-compatible endpoint URL.
 
-    Requires http(s), no embedded credentials, and strips the trailing slash
-    so the OpenAI SDK receives a clean base URL.
+    Requires http(s), no embedded credentials, strips the trailing slash
+    so the OpenAI SDK receives a clean base URL, and applies the SSRF
+    guard (§10.7) against loopback/metadata endpoints.
     """
     text = validate_postgres_text(value.strip().rstrip("/"))
     if not text:
@@ -26,6 +56,9 @@ def normalize_base_url(value: str) -> str:
         raise ValueError("base_url must not embed credentials")
     if url.path and not url.path.startswith("/"):
         raise ValueError("base_url path is invalid")
+    host = url.hostname
+    if host and blocked_custom_endpoint_host(host):
+        raise ValueError("Custom endpoint host is not allowed")
     return text
 
 

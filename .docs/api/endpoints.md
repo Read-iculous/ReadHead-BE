@@ -1574,7 +1574,7 @@ Cross-cutting attack scenarios and the mandated mitigations. Endpoint-specific r
 - **Validate-Endpoint Abuse** (§10.8) applies equally to `POST /api-keys/test`: responses reveal only `valid: true/false` plus the documented failure codes.
 
 ### 10.8 Validate-Endpoint Abuse
-- The validate ping hits external providers; it is covered by the general API rate bucket (`API_REQUESTS_PER_MINUTE`) and must not be used as a free oracle — responses reveal only `valid: true/false` or the two documented failure codes (`400 KEY_VALIDATION_FAILED`, `502 UPSTREAM_AI_ERROR`).
+- The validate ping hits external providers; it has a **dedicated stricter bucket** (`VALIDATE_REQUESTS_PER_MINUTE`, default 12/min per identity, on top of the general API bucket) and must not be used as a free oracle - responses reveal only `valid: true/false` or the two documented failure codes (`400 KEY_VALIDATION_FAILED`, `502 UPSTREAM_AI_ERROR`).
 
 ## Named profile onboarding (2026-12-05)
 
