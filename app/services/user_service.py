@@ -214,6 +214,14 @@ async def delete_account(principal: Principal, data: AccountDeleteRequest) -> No
         )
         if user is None:
             raise AppException(401, "UNAUTHORIZED", "Account no longer exists")
+        if user.role == "admin":
+            # F05-C7 (owner 2026-12-12): an admin account cannot delete itself —
+            # demotion/removal must go through another admin (file 09 lifecycle).
+            raise AppException(
+                403,
+                "ADMIN_DELETE_FORBIDDEN",
+                "Admin accounts cannot delete their own account",
+            )
         if user.hashed_password:
             if not data.password or not await asyncio.to_thread(
                 verify_password, data.password.get_secret_value(), user.hashed_password
