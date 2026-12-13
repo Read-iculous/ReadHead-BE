@@ -216,12 +216,27 @@ async def sync_user_revocation_marker(uid: UUID) -> None:
             await redis.mark(f"revoked_users:{uid}")
 
 
-async def feedback(principal: Principal, page: int, page_size: int) -> dict:
-    """Return voluntary feedback with heuristic redaction before presentation."""
+async def feedback(
+    principal: Principal,
+    page: int,
+    page_size: int,
+    rating: str | None = None,
+    report_reason: str | None = None,
+) -> dict:
+    """Return voluntary feedback with heuristic redaction before presentation.
+
+    Optional exact-match filters (`rating`, `report_reason`) narrow the stream
+    so admins can review a specific facet, e.g. only hallucination reports.
+    """
     async with transaction() as db:
+        stmt = select(AiFeedback).order_by(AiFeedback.created_at.desc(), AiFeedback.id)
+        if rating is not None:
+            stmt = stmt.where(AiFeedback.rating == rating)
+        if report_reason is not None:
+            stmt = stmt.where(AiFeedback.report_reason == report_reason)
         result = await paginate(
             db,
-            select(AiFeedback).order_by(AiFeedback.created_at.desc(), AiFeedback.id),
+            stmt,
             ("id", "message_id", "rating", "report_reason", "comment", "created_at"),
             page,
             page_size,

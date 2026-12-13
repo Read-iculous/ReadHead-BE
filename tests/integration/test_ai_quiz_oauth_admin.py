@@ -588,6 +588,26 @@ async def test_admin_moderation_filters_feedback_and_revoked_sessions(
     )
     assert feedbacks.status_code == 200
     assert "reader@example.com" not in feedbacks.text and "[REDACTED]" in feedbacks.text
+
+    # F06-C9: server-side rating/report_reason filters (exact match).
+    listed = feedbacks.json()
+    stored_rating = listed["data"]["items"][0]["rating"]
+    opposite = "helpful" if stored_rating == "unhelpful" else "unhelpful"
+    for params, expected_total in [
+        ({"rating": stored_rating}, 1),
+        ({"rating": opposite}, 0),
+        ({"report_reason": "hallucination"}, 0),
+        ({"rating": stored_rating, "report_reason": "hallucination"}, 0),
+    ]:
+        filtered = await system.http.get(
+            "/api/v1/admin/feedback", params=params, headers=admin["headers"]
+        )
+        assert filtered.status_code == 200
+        assert filtered.json()["data"]["total"] == expected_total, params
+    invalid = await system.http.get(
+        "/api/v1/admin/feedback", params={"rating": "weird"}, headers=admin["headers"]
+    )
+    assert invalid.status_code == 422
     for timeframe in ["24h", "7d", "30d"]:
         response = await system.http.get(
             "/api/v1/admin/telemetry",
