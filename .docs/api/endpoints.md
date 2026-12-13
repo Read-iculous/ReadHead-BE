@@ -1,13 +1,15 @@
 # API Endpoints Specification
 
-> **Luồng hiện tại (2026-12-05): User ID only.** `DEV_USER_ID_AUTH_ENABLED=true` là mặc định trong cấu hình development. API nghiệp vụ chỉ nhận `X-User-ID: <UUID user active>`; không fallback sang Bearer. Các route `/api/v1/auth/*` (login/register/OAuth/refresh/logout/verify/reset) không được đăng ký trong chế độ này. Swagger dùng header X-User-ID, không có nút Bearer cho các API này. JWT secret không bắt buộc khi dùng luồng mới. Mã JWT/OAuth cũ được giữ để rollback: đặt flag false, cấu hình JWT secret rồi restart. Chế độ User ID vẫn chỉ dành cho local development.
+> **Luồng hiện tại (2026-12-13): ADR-01 dual delivery.** Cả hai scheme sống đồng thời trên cùng một deployment (quyết định owner 2026-12-13 — Web Portal và extension phải chạy cùng nhau). API nghiệp vụ nhận **Bearer JWT** (portal, FE-20/FE-37 phiên chia sẻ) hoặc **`X-User-ID: <UUID user active>`** (extension, ADR-17) — Bearer ưu tiên khi có mặt; khi không có Bearer, header User-ID được chấp nhận nếu `DEV_USER_ID_AUTH_ENABLED=true` (chỉ development). Các route `/api/v1/auth/*` (login/register/OAuth/refresh/logout/verify/reset) được đăng ký **luôn luôn**; `/profiles` (onboarding dev) chỉ đăng ký khi flag bật. JWT secret vẫn bắt buộc cho portal ở production; flag User-ID bị cấm ở production (`config.validate_secrets`).
+
+> **Lịch sử (2026-12-05 → 2026-12-12):** trước đây hệ thống chọn MỘT scheme lúc khởi động (`get_current_user = get_user_by_id if dev_enabled else get_user_from_jwt`) — hai client loại trừ lẫn nhau: flag false làm extension chết hoàn toàn (401 trên mọi call), flag true làm portal chết (không có `/auth/*`). Đã retiring bởi dual delivery.
 
 
 > **Planned items**: Contract details or sections carrying a `BE-xx` label (e.g. "planned — BE-19") are **planned but NOT yet implemented**. See `.docs/development/implementation-status.md` for the actual implementation status.
 
 Base URL: `/api/v1`
 
-**Active inventory**: 49 HTTP operations ở User-ID mode; 58 khi rollback sang JWT (BE-33 added `POST /api-keys/test`). Mục 2 (`/auth/*`) bên dưới là contract legacy, không tồn tại trên server User-ID mode (404). Các API `/users`, `/api-keys`, `/ai`, `/quiz`, `/reading`, `/conversations`, `/sync`, `/admin` giữ payload/response nghiệp vụ và nhận X-User-ID thay JWT.
+**Active inventory**: 58 HTTP operations ở JWT-only mode; 59 khi bật kèm `/profiles` (dev User-ID onboarding) — dual delivery luôn đăng ký `/auth/*` (BE-33 added `POST /api-keys/test`). Các API `/users`, `/api-keys`, `/ai`, `/quiz`, `/reading`, `/conversations`, `/sync`, `/admin` giữ payload/response nghiệp vụ và nhận Bearer (portal) hoặc X-User-ID (extension).
 
 Text destined for PostgreSQL TEXT/VARCHAR/JSONB, including URL/search query parameters, must be valid UTF-8 Unicode without NUL (`U+0000`). Invalid request text returns `422 VALIDATION_ERROR` with the field location before persistence; it is rejected rather than silently stripped. Invalid text inside sync mutations returns `400 INVALID_SYNC_MUTATION` and rolls back the entire batch. Invalid provider-generated persistent content is an upstream error (`UPSTREAM_AI_ERROR`), not a client validation or database error.
 
