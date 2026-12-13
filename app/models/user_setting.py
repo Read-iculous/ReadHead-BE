@@ -43,6 +43,10 @@ class UserSetting(Identity, Updated, Base):
     ui_language: Mapped[str] = mapped_column(
         String(10), default="vi", server_default="vi"
     )
+    # BE-37: UI theme ("light"/"dark") shared by portal + extension surfaces.
+    ui_theme: Mapped[str] = mapped_column(
+        String(10), default="light", server_default="light"
+    )
     explanation_level: Mapped[str] = mapped_column(
         String(20), default="standard", server_default="standard"
     )

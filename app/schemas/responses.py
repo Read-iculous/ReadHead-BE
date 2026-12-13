@@ -95,6 +95,8 @@ class UserSettingResponse(PublicModel):
     default_model: str
     target_language: str
     ui_language: str
+    # BE-37: UI theme ("light"/"dark").
+    ui_theme: str
     explanation_level: str
     accessibility_profile: dict
     proactive_assistance_enabled: bool

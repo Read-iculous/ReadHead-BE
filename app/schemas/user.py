@@ -17,6 +17,9 @@ from app.schemas.common import (
 UI_LANGUAGES = ("vi", "en")
 TARGET_LANGUAGES = ("vi", "en", "ja", "zh", "ko", "fr", "de", "es")
 UiLanguage = Literal["vi", "en"]
+# BE-37: UI theme shared by portal + extension surfaces (F16-C2).
+UI_THEMES = ("light", "dark")
+UiTheme = Literal["light", "dark"]
 TargetLanguage = Literal["vi", "en", "ja", "zh", "ko", "fr", "de", "es"]
 
 
@@ -38,6 +41,7 @@ class UserSettingUpdateRequest(RequestModel):
     default_model: PostgresText | None = Field(None, min_length=1, max_length=200)
     target_language: TargetLanguage | None = None
     ui_language: UiLanguage | None = None
+    ui_theme: UiTheme | None = None
     explanation_level: Literal["simple", "standard", "expert"] | None = None
     accessibility_profile: AccessibilityProfileSchema | None = None
     proactive_assistance_enabled: bool | None = None

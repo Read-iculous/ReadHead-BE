@@ -82,7 +82,8 @@ User-level configuration, accessibility profile, proactive assistance, and priva
 | `default_provider` | `VARCHAR(50)` | YES | `'gemini'` | Default AI provider; nullable since `0004_nullable_default_provider` (implemented 2026-11-29) so `DELETE /api-keys/{provider}` (endpoints §4.3) can reset a matching default to NULL |
 | `default_model` | `VARCHAR(200)` | NO | `'gemini-3.5-flash-lite'` | Default AI model name; widened 100 → 200 in BE-33 (migration `0013`) for aggregator model identifiers; default moved off the retired `gemini-1.5-flash` in migration `0016`. No whitelist since BE-33 — any non-blank model name is accepted |
 | `target_language` | `VARCHAR(10)` | NO | `'vi'` | Preferred translation language; one of `vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es` |
-| `ui_language` | `VARCHAR(10)` | NO | `'vi'` | Extension UI language: `vi` or `en`; governs interface text only, separate from translation (Live — BE-21, migration `0007_add_ui_language`) |
+| `ui_language` | `VARCHAR(10)` | NO | `'vi'` | Extension UI language: `vi` or `en`; governs interface text only, separate from translation (Live - BE-21, migration `0007_add_ui_language`) |
+| `ui_theme` | `VARCHAR(10)` | NO | `'light'` | UI theme `light` or `dark` shared by the web portal and extension surfaces (Live - BE-37, migration `0017_add_ui_theme`) |
 | `explanation_level` | `VARCHAR(20)` | NO | `'standard'` | `simple`, `standard`, `expert` |
 | `accessibility_profile` | `JSONB` | NO | `'{"dyslexia_font": false, "font_size_delta": 0, "line_spacing": 1.5, "bionic_reading": false, "high_contrast": false}'` | Accessibility & page styling preferences (BG-06, BR-11) |
 | `proactive_assistance_enabled`| `BOOLEAN` | NO | `TRUE` | Whether to suggest tips on reading slowdowns (Feature G) |

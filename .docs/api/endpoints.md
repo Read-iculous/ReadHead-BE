@@ -339,6 +339,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       "default_model": "gemini-3.5-flash-lite",
       "target_language": "vi",
       "ui_language": "vi",
+      "ui_theme": "light",
       "explanation_level": "standard",
       "personalization_consent": false,
       "persona": "general",
@@ -376,6 +377,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Language fields**:
   - `ui_language` (extension UI language) accepts only `vi` or `en`; any other value returns `400 UNSUPPORTED_LANGUAGE` (with `field="ui_language"`). It governs interface text only and is intentionally separate from translation.
   - `target_language` (translation output) accepts one of the supported translation languages: `vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es`; any other value returns `400 UNSUPPORTED_LANGUAGE` (with `field="target_language"`).
+- **`ui_theme` (BE-37, Live)**: UI theme for the web portal and extension surfaces — `light` (default) or `dark`; any other value returns `422 VALIDATION_ERROR` with `field="ui_theme"`. Persisted and synced like any other settings field (§8), so a theme change propagates to the extension surfaces on their next settings sync (validation F16-C2).
 - **`personalization_consent` (boolean, ADR-017)**: Explicit opt-in for using `reading_history` and AI interactions for personalization. Semantics:
   - Defaults to `FALSE` and is **independent of `privacy_mode_enabled`** — enabling Privacy Mode does not change consent, and revoking consent does not enable Privacy Mode (and vice versa).
   - Revoking consent sets the flag to `FALSE` only; it does **NOT** delete previously stored data (the client prompts the user about existing data).

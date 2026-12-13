@@ -246,3 +246,48 @@ async def test_sync_push_unknown_settings_field_rejected(
     assert pushed.json()["code"] == "INVALID_SYNC_MUTATION"
     after = await current_settings(system, account)
     assert after["presentation_mode"] == current["presentation_mode"]
+
+
+@pytest.mark.asyncio
+async def test_ui_theme_patch_persists_and_pull_round_trips(
+    system, wire  # noqa: ANN001
+) -> None:
+    """BE-37 (F16-C2): ui_theme drives portal + extension surface theming."""
+    account = await system.account()
+    current = await current_settings(system, account)
+    patched = await system.http.patch(
+        "/api/v1/users/me/settings",
+        headers=account["headers"],
+        json=dict(version=current["version"], ui_theme="dark"),
+    )
+    assert patched.status_code == 200
+    data = patched.json()["data"]
+    assert data["ui_theme"] == "dark"
+    assert data["version"] == current["version"] + 1
+
+    pulled = await system.http.post(
+        "/api/v1/sync/pull", headers=account["headers"], json=dict(cursor=None)
+    )
+    assert pulled.status_code == 200
+    settings_payload = pulled.json()["data"].get("updated_settings") or {}
+    assert settings_payload.get("ui_theme") == "dark"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("theme", ("purple", "DARK", "system", ""))
+async def test_undocumented_ui_theme_rejected_with_field_error(
+    system, wire, theme: str  # noqa: ANN001
+) -> None:
+    account = await system.account()
+    current = await current_settings(system, account)
+    response = await system.http.patch(
+        "/api/v1/users/me/settings",
+        headers=account["headers"],
+        json=dict(version=current["version"], ui_theme=theme),
+    )
+    assert (
+        response.status_code == 422 and response.json()["code"] == "VALIDATION_ERROR"
+    )
+    assert response.json()["field"] == "ui_theme"
+    after = await current_settings(system, account)
+    assert after["ui_theme"] == current["ui_theme"]
