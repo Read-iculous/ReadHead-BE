@@ -115,7 +115,7 @@ never receives raw pointer events — only the aggregated signals above.
 | ID | Scenario | Steps | Expected | Status |
 |---|---|---|---|---|
 | AUTH-01 | Register success | `POST $B/auth/register` `{"email":"$EMAIL","password":"$PASS","full_name":"E2E User"}` | `201`; `data` has id/email/role=user/status=active/`is_verified:false`/`verification_email_sent` | ✅ `f7c8f7a3` |
-| AUTH-02 | Register duplicate email | repeat AUTH-01 with same email (different case, e.g. upper-case local part) | `409 EMAIL_ALREADY_EXISTS` | ✅ |
+| AUTH-02 | Register duplicate email | repeat AUTH-01 with same email (different case, e.g. upper-case local part) | SAME `201` body shape as AUTH-01 (anti-enumeration, synthetic id, no second email); no second `users` row | ✅ |
 | AUTH-03 | Register email casefold normalization | register `User+X@Example.COM`, then login with `user+x@example.com` | same account; no second row (`users` table check) | ✅ |
 | AUTH-04 | Register password too short | password `Ab1!` | `422 VALIDATION_ERROR` `field="password"` | ✅ |
 | AUTH-05 | Register password >72 bytes | 73-byte valid password | `422 VALIDATION_ERROR` | ✅ |

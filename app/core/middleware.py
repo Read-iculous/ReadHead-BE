@@ -78,22 +78,21 @@ class OperationalMiddleware:
         async def dispatch() -> None:
             """Keep early rate-limit responses inside correlation and telemetry."""
             nonlocal user_token
+            # ADR-01 dual delivery: Bearer first (Web Portal), then the
+            # development X-User-ID header (extension).
             uid = None
-            if get_settings().dev_user_id_auth_enabled:
+            header = request.headers.get("authorization", "")
+            if header.lower().startswith("bearer "):
+                try:
+                    uid = decode_token(header[7:], "access")["sub"]
+                except AppException:
+                    pass
+            if uid is None and get_settings().dev_user_id_auth_enabled:
                 from uuid import UUID
 
                 try:
                     uid = str(UUID(request.headers.get("x-user-id", "")))
                 except ValueError:
-                    pass
-            header = request.headers.get("authorization", "")
-            if (
-                not get_settings().dev_user_id_auth_enabled
-                and header.lower().startswith("bearer ")
-            ):
-                try:
-                    uid = decode_token(header[7:], "access")["sub"]
-                except AppException:
                     pass
             user_token = user_id_context.set(uid)
             if (
@@ -118,10 +117,17 @@ class OperationalMiddleware:
                     )
                 )
                 cfg = get_settings()
+                if path.startswith("/api/v1/api-keys/test") or (
+                    path.startswith("/api/v1/api-keys/") and path.endswith("/validate")
+                ):
+                    # §10.8: the validate ping hits external providers and must
+                    # not become a free oracle — dedicated stricter bucket.
+                    group = "validate"
                 limit = {
                     "auth": cfg.auth_requests_per_minute,
                     "ai": cfg.ai_requests_per_minute,
                     "api": cfg.api_requests_per_minute,
+                    "validate": cfg.validate_requests_per_minute,
                 }[group]
                 identity = request.client.host if request.client else "unknown"
                 if path.rstrip("/") not in PUBLIC_AUTH_PATHS and uid:

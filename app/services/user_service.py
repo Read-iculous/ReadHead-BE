@@ -47,6 +47,10 @@ async def get_profile(principal: Principal) -> dict:
                 )
             ).all()
         )
+        # Dual-auth UI (BE-29): the portal needs to know whether a password
+        # exists (change flow) or not (first-time set flow) without ever
+        # receiving the hash itself.
+        result["has_password"] = user.hashed_password is not None
         return {"data": result}
 
 
@@ -103,6 +107,7 @@ async def update_profile(principal: Principal, data: UserUpdateRequest) -> dict:
             user.full_name = data.full_name
             user.updated_at = utcnow()
         body = public(user, USER_FIELDS)
+        body["has_password"] = user.hashed_password is not None
         if user.pending_email:
             # The profile reports the pending new one while a change is in
             # flight (endpoints §3.5 response note).
@@ -209,6 +214,14 @@ async def delete_account(principal: Principal, data: AccountDeleteRequest) -> No
         )
         if user is None:
             raise AppException(401, "UNAUTHORIZED", "Account no longer exists")
+        if user.role == "admin":
+            # F05-C7 (owner 2026-12-12): an admin account cannot delete itself —
+            # demotion/removal must go through another admin (file 09 lifecycle).
+            raise AppException(
+                403,
+                "ADMIN_DELETE_FORBIDDEN",
+                "Admin accounts cannot delete their own account",
+            )
         if user.hashed_password:
             if not data.password or not await asyncio.to_thread(
                 verify_password, data.password.get_secret_value(), user.hashed_password

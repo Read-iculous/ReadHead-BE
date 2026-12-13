@@ -17,6 +17,9 @@ from app.schemas.common import (
 UI_LANGUAGES = ("vi", "en")
 TARGET_LANGUAGES = ("vi", "en", "ja", "zh", "ko", "fr", "de", "es")
 UiLanguage = Literal["vi", "en"]
+# BE-37: UI theme shared by portal + extension surfaces (F16-C2).
+UI_THEMES = ("light", "dark")
+UiTheme = Literal["light", "dark"]
 TargetLanguage = Literal["vi", "en", "ja", "zh", "ko", "fr", "de", "es"]
 
 
@@ -38,6 +41,7 @@ class UserSettingUpdateRequest(RequestModel):
     default_model: PostgresText | None = Field(None, min_length=1, max_length=200)
     target_language: TargetLanguage | None = None
     ui_language: UiLanguage | None = None
+    ui_theme: UiTheme | None = None
     explanation_level: Literal["simple", "standard", "expert"] | None = None
     accessibility_profile: AccessibilityProfileSchema | None = None
     proactive_assistance_enabled: bool | None = None
@@ -116,9 +120,14 @@ class UserUpdateRequest(RequestModel):
 
 
 class PasswordChangeRequest(RequestModel):
-    """Change-password request; new_password follows the registration rule (§3.9)."""
+    """Change-password request; new_password follows the registration rule (§3.9).
 
-    current_password: SecretStr = Field(min_length=1, max_length=72)
+    `current_password` is required only when the account already HAS a
+    password. OAuth-only accounts (dual-auth, BE-29) omit it to set a
+    first-time password - the service enforces the conditional rule.
+    """
+
+    current_password: SecretStr | None = Field(None, min_length=1, max_length=72)
     new_password: SecretStr = Field(min_length=8, max_length=72)
 
     @field_validator("current_password", "new_password")

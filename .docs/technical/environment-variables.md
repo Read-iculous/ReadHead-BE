@@ -35,7 +35,7 @@ All environment variables are loaded and validated at startup using Pydantic Set
 |---|---|---|---|
 | `RESEND_API_KEY` | Conditional | `""` | Resend API key for transactional email delivery (email verification, password reset). **Required when email verification is enabled**; with an empty key, registration still succeeds but `verification_email_sent` is `false` and verification cannot complete |
 | `MAIL_FROM_ADDRESS` | Conditional | `""` | Verified sender address for all Resend email (e.g. `no-reply@readhead.io`); must belong to a domain with SPF/DKIM/DMARC configured (see runbook in `.docs/development/commands.md`) |
-| `APP_BASE_URL` | Conditional | `""` | Public backend base URL used to build verification and password-reset links inside emails (e.g. `https://api.readhead.io`) |
+| `APP_BASE_URL` | Conditional | `""` | Public **web portal** base URL used to build verification and password-reset links inside emails (e.g. `https://readhead.app`) — these are FE routes (`/verify-email`, `/reset-password`); pointing it at the API would 404 the email links |
 | `VERIFICATION_TOKEN_TTL_HOURS` | No | `24` | Lifetime of email verification tokens; expired tokens return `400 VERIFICATION_TOKEN_EXPIRED` |
 | `PASSWORD_RESET_TOKEN_TTL_MINUTES` | No | `30` | Lifetime of password reset tokens; expired tokens return `400 RESET_TOKEN_EXPIRED`. Default **30 minutes per ADR-021** (supersedes the original reset TTL in ADR-015) |
 | `VERIFICATION_RESEND_LIMIT_PER_HOUR` | No | `3` | Maximum verification email resends per email address per hour (per-email limit; the shared `AUTH_REQUESTS_PER_MINUTE` auth bucket still applies) |
@@ -126,6 +126,7 @@ CORS_ORIGINS=chrome-extension://*,http://localhost:3000,http://localhost:5173,ht
 AUTH_REQUESTS_PER_MINUTE=20
 AI_REQUESTS_PER_MINUTE=30
 API_REQUESTS_PER_MINUTE=120
+VALIDATE_REQUESTS_PER_MINUTE=12
 
 # Transactional Email (Resend) — required for email verification & password reset
 # Get an API key at https://resend.com; the key itself goes here only, never in docs.
@@ -133,7 +134,7 @@ API_REQUESTS_PER_MINUTE=120
 # Resend account owning the key. Production must switch to a verified custom domain.
 RESEND_API_KEY=
 MAIL_FROM_ADDRESS=noreply@resend.dev
-APP_BASE_URL=http://localhost:8000
+APP_BASE_URL=http://localhost:5174
 VERIFICATION_TOKEN_TTL_HOURS=24
 # 30 minutes per ADR-021 (supersedes the original reset TTL in ADR-015)
 PASSWORD_RESET_TOKEN_TTL_MINUTES=30

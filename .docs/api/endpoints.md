@@ -1,13 +1,15 @@
 # API Endpoints Specification
 
-> **Luồng hiện tại (2026-12-05): User ID only.** `DEV_USER_ID_AUTH_ENABLED=true` là mặc định trong cấu hình development. API nghiệp vụ chỉ nhận `X-User-ID: <UUID user active>`; không fallback sang Bearer. Các route `/api/v1/auth/*` (login/register/OAuth/refresh/logout/verify/reset) không được đăng ký trong chế độ này. Swagger dùng header X-User-ID, không có nút Bearer cho các API này. JWT secret không bắt buộc khi dùng luồng mới. Mã JWT/OAuth cũ được giữ để rollback: đặt flag false, cấu hình JWT secret rồi restart. Chế độ User ID vẫn chỉ dành cho local development.
+> **Luồng hiện tại (2026-12-13): ADR-01 dual delivery.** Cả hai scheme sống đồng thời trên cùng một deployment (quyết định owner 2026-12-13 — Web Portal và extension phải chạy cùng nhau). API nghiệp vụ nhận **Bearer JWT** (portal, FE-20/FE-37 phiên chia sẻ) hoặc **`X-User-ID: <UUID user active>`** (extension, ADR-17) — Bearer ưu tiên khi có mặt; khi không có Bearer, header User-ID được chấp nhận nếu `DEV_USER_ID_AUTH_ENABLED=true` (chỉ development). Các route `/api/v1/auth/*` (login/register/OAuth/refresh/logout/verify/reset) được đăng ký **luôn luôn**; `/profiles` (onboarding dev) chỉ đăng ký khi flag bật. JWT secret vẫn bắt buộc cho portal ở production; flag User-ID bị cấm ở production (`config.validate_secrets`).
+
+> **Lịch sử (2026-12-05 → 2026-12-12):** trước đây hệ thống chọn MỘT scheme lúc khởi động (`get_current_user = get_user_by_id if dev_enabled else get_user_from_jwt`) — hai client loại trừ lẫn nhau: flag false làm extension chết hoàn toàn (401 trên mọi call), flag true làm portal chết (không có `/auth/*`). Đã retiring bởi dual delivery.
 
 
 > **Planned items**: Contract details or sections carrying a `BE-xx` label (e.g. "planned — BE-19") are **planned but NOT yet implemented**. See `.docs/development/implementation-status.md` for the actual implementation status.
 
 Base URL: `/api/v1`
 
-**Active inventory**: 49 HTTP operations ở User-ID mode; 58 khi rollback sang JWT (BE-33 added `POST /api-keys/test`). Mục 2 (`/auth/*`) bên dưới là contract legacy, không tồn tại trên server User-ID mode (404). Các API `/users`, `/api-keys`, `/ai`, `/quiz`, `/reading`, `/conversations`, `/sync`, `/admin` giữ payload/response nghiệp vụ và nhận X-User-ID thay JWT.
+**Active inventory**: 58 HTTP operations ở JWT-only mode; 59 khi bật kèm `/profiles` (dev User-ID onboarding) — dual delivery luôn đăng ký `/auth/*` (BE-33 added `POST /api-keys/test`). Các API `/users`, `/api-keys`, `/ai`, `/quiz`, `/reading`, `/conversations`, `/sync`, `/admin` giữ payload/response nghiệp vụ và nhận Bearer (portal) hoặc X-User-ID (extension).
 
 Text destined for PostgreSQL TEXT/VARCHAR/JSONB, including URL/search query parameters, must be valid UTF-8 Unicode without NUL (`U+0000`). Invalid request text returns `422 VALIDATION_ERROR` with the field location before persistence; it is rejected rather than silently stripped. Invalid text inside sync mutations returns `400 INVALID_SYNC_MUTATION` and rolls back the entire batch. Invalid provider-generated persistent content is an upstream error (`UPSTREAM_AI_ERROR`), not a client validation or database error.
 
@@ -148,7 +150,7 @@ All paginated list endpoints share one convention:
     }
   }
   ```
-- **Error codes**: `409 EMAIL_ALREADY_EXISTS` (duplicate), `422 VALIDATION_ERROR` (password out of 8–72 bytes, NUL, or email invalid/over 255 normalized characters).
+- **Error codes**: `422 VALIDATION_ERROR` (password out of 8–72 bytes, NUL, or email invalid/over 255 normalized characters). A duplicate email is NOT an error — see §10.2: the endpoint answers `201` with the same body shape (synthetic id, `verification_email_sent: true`) and dispatches nothing.
 - **Status**: The email-verification gate and the `verification_email_sent` field described above are **Live since BE-19**.
 
 ### 2.2 POST `/api/v1/auth/login`
@@ -179,6 +181,7 @@ All paginated list endpoints share one convention:
   }
   ```
 - **Status**: the `403 EMAIL_NOT_VERIFIED` login gate described above is **Live since BE-19**.
+- **Per-account lockout (Live since the F-L1 validation fix, 2026-12-11)**: six failed credential checks for one address (existing or unknown — DUMMY_HASH misses count too) inside a 15-minute window lock that address: attempts return `429 RATE_LIMIT_EXCEEDED` with a `Retry-After` equal to the remaining window, checked BEFORE any bcrypt work, even with the correct password. A successful login clears the counter. This is independent of the 60/min per-IP `auth` bucket. Key: `loginfail:{sha256(casefolded email)}` in Redis; Redis outage degrades to the bounded process-local fallback (fail-open on read, best-effort counting).
 
 ### 2.3 POST `/api/v1/auth/oauth/google`
 - Provider responses are validated before account lookup/writes: bounded string subject/email, explicit verified flag, numeric expiry, matching audience and trusted issuer. Malformed identity payloads return `401 TOKEN_INVALID`, never a database/attribute error.
@@ -292,7 +295,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```json
   {"data": null, "message": "Password updated. Please sign in again on all devices."}
   ```
-- **Error codes**: `400 RESET_TOKEN_EXPIRED` (known hash, past `expires_at`), `400 RESET_TOKEN_INVALID` (unknown hash or already-consumed token), `422 VALIDATION_ERROR` (password rule violations).
+- **Error codes**: `400 RESET_TOKEN_EXPIRED` (known hash, past `expires_at`), `400 RESET_TOKEN_INVALID` (unknown hash or already-consumed token), `400 SAME_PASSWORD` (the new password equals the current secret - the link stays live so a different password can be submitted; owner decision F04-C6 2026-12-11), `422 VALIDATION_ERROR` (password rule violations).
+- **Single active link (owner decision F04-C8 2026-12-11)**: issuing a new reset link (forgot-password or admin send-reset-link) voids every outstanding link of that user (`used_at` stamped), and a completed reset voids any remaining outstanding ones - at most one live link exists per account at any time.
 
 ---
 
@@ -337,6 +341,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       "default_model": "gemini-3.5-flash-lite",
       "target_language": "vi",
       "ui_language": "vi",
+      "ui_theme": "light",
       "explanation_level": "standard",
       "personalization_consent": false,
       "persona": "general",
@@ -374,6 +379,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Language fields**:
   - `ui_language` (extension UI language) accepts only `vi` or `en`; any other value returns `400 UNSUPPORTED_LANGUAGE` (with `field="ui_language"`). It governs interface text only and is intentionally separate from translation.
   - `target_language` (translation output) accepts one of the supported translation languages: `vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es`; any other value returns `400 UNSUPPORTED_LANGUAGE` (with `field="target_language"`).
+- **`ui_theme` (BE-37, Live)**: UI theme for the web portal and extension surfaces — `light` (default) or `dark`; any other value returns `422 VALIDATION_ERROR` with `field="ui_theme"`. Persisted and synced like any other settings field (§8), so a theme change propagates to the extension surfaces on their next settings sync (validation F16-C2).
 - **`personalization_consent` (boolean, ADR-017)**: Explicit opt-in for using `reading_history` and AI interactions for personalization. Semantics:
   - Defaults to `FALSE` and is **independent of `privacy_mode_enabled`** — enabling Privacy Mode does not change consent, and revoking consent does not enable Privacy Mode (and vice versa).
   - Revoking consent sets the flag to `FALSE` only; it does **NOT** delete previously stored data (the client prompts the user about existing data).
@@ -551,7 +557,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 3.9 PATCH `/api/v1/users/me/password` (Change Password — Live since BE-29)
 - **Description**: Change the password of a password account (ADR-022, auth-flow §2.10). The `current_password` is verified with the same constant-time discipline as login (bcrypt under the shared comparison policy; no timing or existence oracle). On success the bcrypt hash is updated and **every `auth_sessions` row of the user EXCEPT the current one is revoked with reason `security`** (mechanism of auth-flow §2.5): all other devices must sign in again, while the calling session and its refresh chain stay alive without re-authentication.
 - **Password rule**: identical to registration — `new_password` accepts 8–72 UTF-8 bytes, NUL (`U+0000`) rejected; complexity (mixed case, digit, symbol) is RECOMMENDED but not server-enforced. Violations return `422 VALIDATION_ERROR` with `field="new_password"` **before** any verification or write.
-- **OAuth-only accounts**: an account without a `hashed_password` (social login only) has no password to change and returns `400 NO_PASSWORD_SET` with guidance pointing to the admin reset-link flow (§9.5) for first-time password setup. No session is revoked. Setting an initial password in-app is out of MVP scope (project-overview §6).
+- **OAuth-only accounts (dual-auth, completed 2026-12-11 — owner validation)**: an account without a `hashed_password` (social login only) SETS its first-time password through this same endpoint by omitting `current_password` — no current secret exists to verify, and a supplied `current_password` is ignored (no oracle either way). The authenticated OAuth session is the authority. **A first-time set signs the caller out as well (owner decision 2026-12-11): EVERY session of the user is revoked including the calling one** — the fresh password must be exercised through a fresh sign-in, and the client profile (`has_password`) is stale the moment the flag flips; the portal redirects to `/login?password-set=ok` with a success notice. After the set, further changes require `current_password` (missing → `422 VALIDATION_ERROR` with `field="current_password"`, wrong → `401 INVALID_CREDENTIALS`). The former `400 NO_PASSWORD_SET` dead end is retired.
+- **Profile flag**: `GET /users/me` (§3.1) and PATCH-profile responses carry `has_password: boolean` so clients render the first-time-set vs change form without ever receiving the hash.
 - **Audit**: every accepted change writes exactly one `admin_audit_logs` row (`actor_user_id` = `target_user_id` = the user, `action = "password_changed"`, `request_id` from the correlation context — schema §2.16).
 - **Auth**: Required
 - **Request Body**:
@@ -565,8 +572,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```json
   {"data": null, "message": "Password changed. Other devices have been signed out."}
   ```
-- **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password` — no hash change, no revocation; consistent with login §2.2 and change-email §3.5), `400 NO_PASSWORD_SET` (OAuth-only account), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL).
-- **Status**: **Live since BE-29** (see `implementation-status.md`).
+- **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password` — no hash change, no revocation; consistent with login §2.2 and change-email §3.5), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL; missing `current_password` on an account that HAS a password, with `field="current_password"`).
+- **Status**: **Live since BE-29**; dual-auth first-time set completed 2026-12-11 (validation follow-up).
 
 ---
 
@@ -1486,7 +1493,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 9.5 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19, **implemented 2026-11-29**)
 - **Description**: Lets an administrator trigger the same password-reset email a user would receive from "forgot password", backing the admin portal's reset-password-link button. The link/token mechanics, TTL (30 minutes, ADR-021) and revocation semantics are identical to `POST /auth/forgot-password` (§2.7.3): the user sets the new password themselves via `POST /auth/reset-password`; admins never set or view passwords.
 - **Anti-abuse**: Response is neutral regardless of the target's existence/state (same anti-enumeration rule). Shares the per-email resend cap (3/hour) and logs the admin actor for audit. Rate-limited by the shared auth bucket plus the per-email cap.
-- **OAuth-only accounts (Live since BE-19)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email instead informs the user that the account signs in via a social provider and provides a link that lets them set a password for the first time (dual-auth); no reset token is issued against a nonexistent credential. (Dual-auth semantics align with BE-29's `NO_PASSWORD_SET` guidance; the endpoint itself ships with BE-19.)
+- **OAuth-only accounts (dual-auth completed 2026-12-11)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email informs the user that the account signs in via a social provider and directs them to set a first-time password in-app: open ReadHead, sign in with the social account, then Account settings → "Đặt mật khẩu" (dual-auth, `PATCH /users/me/password` §3.9 with no `current_password`). No reset token is issued against a nonexistent credential.
 - **Privacy guard**: No per-user usage or reading data is revealed by this endpoint.
 - **Audit**: a successful dispatch writes one `admin_audit_logs` row (`actor_user_id`, `target_user_id`, `action = password_reset_link_sent`, `request_id` = HTTP correlation id) alongside the existing log line — see §9.6. (Live since BE-27)
 - **Auth**: Required (Role `admin`)
@@ -1540,7 +1547,7 @@ Cross-cutting attack scenarios and the mandated mitigations. Endpoint-specific r
 - Lockouts are never permanent in the MVP; the rate window is the throttle.
 
 ### 10.2 User Enumeration
-- `POST /auth/register` duplicates return `409 EMAIL_ALREADY_EXISTS` (inherent to registration UX); `forgot-password` (§2.7.3) and `verify-email/resend` (§2.7.1) ALWAYS return the same neutral `200` message for known and unknown addresses.
+- `POST /auth/register` duplicates answer the SAME `201`-shaped body as a fresh registration (synthetic id, `verification_email_sent: true`) and dispatch nothing — no status/body/timing signal distinguishes an existing address; a legitimate owner still receives a real message via the resend request on `/verify-email` (§2.7.1). `forgot-password` (§2.7.3) and `verify-email/resend` (§2.7.1) ALWAYS return the same neutral `200` message for known and unknown addresses.
 - `forgot-password` responses keep stable timing (deferred/padded mail dispatch) so latency cannot leak account existence.
 - `PATCH /users/me` email change returns `409 EMAIL_ALREADY_EXISTS` — acceptable because the caller is already authenticated; no unauthenticated enumeration surface exists there.
 
@@ -1571,7 +1578,7 @@ Cross-cutting attack scenarios and the mandated mitigations. Endpoint-specific r
 - **Validate-Endpoint Abuse** (§10.8) applies equally to `POST /api-keys/test`: responses reveal only `valid: true/false` plus the documented failure codes.
 
 ### 10.8 Validate-Endpoint Abuse
-- The validate ping hits external providers; it is covered by the general API rate bucket (`API_REQUESTS_PER_MINUTE`) and must not be used as a free oracle — responses reveal only `valid: true/false` or the two documented failure codes (`400 KEY_VALIDATION_FAILED`, `502 UPSTREAM_AI_ERROR`).
+- The validate ping hits external providers; it has a **dedicated stricter bucket** (`VALIDATE_REQUESTS_PER_MINUTE`, default 12/min per identity, on top of the general API bucket) and must not be used as a free oracle - responses reveal only `valid: true/false` or the two documented failure codes (`400 KEY_VALIDATION_FAILED`, `502 UPSTREAM_AI_ERROR`).
 
 ## Named profile onboarding (2026-12-05)
 

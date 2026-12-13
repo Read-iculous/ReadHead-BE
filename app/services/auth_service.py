@@ -17,7 +17,12 @@ from app.core.auth import Principal
 from app.core.config import get_settings
 from app.core.database import transaction
 from app.core.exceptions import AppException
-from app.core.limiter import enforce_email_budget
+from app.core.limiter import (
+    clear_login_failures,
+    enforce_email_budget,
+    enforce_login_lockout,
+    record_login_failure,
+)
 from app.core.security import (
     decode_token,
     hash_password,
@@ -70,7 +75,19 @@ async def _create_verification_token(
 
 
 async def _create_reset_token(db: AsyncSession, user_id: UUID) -> str:
-    """Persist one hashed reset token; return the plaintext link value."""
+    """Persist one hashed reset token; return the plaintext link value.
+
+    Single-active-link policy (F04-C8 owner decision): issuing a new link
+    voids every outstanding one, so an old link never survives a new request.
+    """
+    await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user_id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=utcnow())
+    )
     cfg = get_settings()
     plaintext = secrets.token_urlsafe(32)
     db.add(
@@ -103,10 +120,25 @@ async def register(data: UserRegisterRequest) -> dict:
             # Provisional dispatch outcome; mail errors can only downgrade this
             # to a sanitized log, never a failed registration.
             body["verification_email_sent"] = email_service.configured()
-    except IntegrityError as exc:
-        raise AppException(
-            409, "EMAIL_ALREADY_EXISTS", "Email is already registered", "email"
-        ) from exc
+    except IntegrityError:
+        # Anti-enumeration (§2.1, validation C16): an already-registered
+        # address is INDISTINGUISHABLE from a fresh one at the API level —
+        # the same 201-shaped body with a synthetic id and NO email
+        # dispatched. A legitimate owner still gets a real message by
+        # requesting a resend from /verify-email, which targets the address.
+        return {
+            "data": {
+                "id": str(uuid4()),
+                "email": data.email,
+                "full_name": data.full_name,
+                "avatar_url": None,
+                "role": "user",
+                "status": "active",
+                "is_verified": False,
+                "created_at": utcnow().isoformat(),
+                "verification_email_sent": True,
+            }
+        }
     if token:
         # Fire-and-forget after the user commit; never blocks the 201.
         email_service.dispatch("verification", data.email, token)
@@ -142,6 +174,7 @@ async def issue_session(db: AsyncSession, user: User, device: str | None) -> dic
 
 async def login(data: UserLoginRequest, device: str | None) -> dict:
     """Verify credentials without revealing whether an email exists."""
+    await enforce_login_lockout(data.email)
     async with transaction() as db:
         user = await db.scalar(
             select(User).where(User.email == data.email.strip().casefold())
@@ -151,6 +184,7 @@ async def login(data: UserLoginRequest, device: str | None) -> dict:
             verify_password, data.password.get_secret_value(), hashed
         )
         if not user or not user.hashed_password or not valid:
+            await record_login_failure(data.email)
             raise AppException(
                 401, "INVALID_CREDENTIALS", "Incorrect email or password"
             )
@@ -165,7 +199,9 @@ async def login(data: UserLoginRequest, device: str | None) -> dict:
                 "Verify your email address before signing in",
                 can_resend=True,
             )
-        return await issue_session(db, user, device)
+        pair = await issue_session(db, user, device)
+    await clear_login_failures(data.email)
+    return pair
 
 
 async def email_for_principal(principal: Principal) -> str | None:
@@ -336,11 +372,29 @@ async def reset_password(data: ResetPasswordRequest) -> dict:
                     400, "RESET_TOKEN_EXPIRED", "Reset token has expired"
                 )
             user = await lock_user(db, row.user_id)
+            new_plain = data.new_password.get_secret_value()
+            if user.hashed_password and await asyncio.to_thread(
+                verify_password, new_plain, user.hashed_password
+            ):
+                # F04-C6 (owner): a reset must actually change the secret;
+                # reusing the current password is refused WITHOUT consuming
+                # the link, so the user can retry with a different one.
+                raise AppException(
+                    400, "SAME_PASSWORD", "Choose a password you did not use before"
+                )
             row.used_at = utcnow()
-            user.hashed_password = await asyncio.to_thread(
-                hash_password, data.new_password.get_secret_value()
-            )
+            user.hashed_password = await asyncio.to_thread(hash_password, new_plain)
             sids = await revoke_sessions(db, user.id, "security")
+            # F04-C8: a completed reset voids every OTHER outstanding link —
+            # a leaked older link must not outlive the password change.
+            await db.execute(
+                update(PasswordResetToken)
+                .where(
+                    PasswordResetToken.user_id == user.id,
+                    PasswordResetToken.used_at.is_(None),
+                )
+                .values(used_at=utcnow())
+            )
         else:
             raise AppException(
                 400, "RESET_TOKEN_INVALID", "Reset token is not recognized"
@@ -358,43 +412,44 @@ async def reset_password(data: ResetPasswordRequest) -> dict:
 async def change_password(
     principal: Principal, data, request_id: str | None
 ) -> dict:
-    """Verify the current secret, rehash and revoke every other session (§3.9)."""
+    """Verify the current secret, rehash and revoke every other session (§3.9).
+
+    Dual-auth (BE-29): an OAuth-only account (no password) uses this same
+    endpoint to SET a first-time password - no current secret exists to
+    verify, so `current_password` may be omitted and is ignored if present.
+    """
     new_plain = data.new_password.get_secret_value()
     sids: list[UUID] = []
     async with transaction() as db:
         user = await lock_user(db, principal.user_id)
-        if not user.hashed_password:
-            # OAuth-only account: no password exists to change; the admin
-            # reset-link flow (§9.5) sets an initial password instead.
-            raise AppException(
-                400,
-                "NO_PASSWORD_SET",
-                "This account signs in via a social provider. Use the "
-                "password reset link flow to set an initial password.",
-            )
-        # Bcrypt verification under the shared constant-time policy; the
-        # rehash only happens after the current secret is confirmed.
-        if not await asyncio.to_thread(
-            verify_password,
-            data.current_password.get_secret_value(),
-            user.hashed_password,
-        ):
-            raise AppException(
-                401, "INVALID_CREDENTIALS", "Current password is incorrect"
-            )
-        user.hashed_password = await asyncio.to_thread(hash_password, new_plain)
-        # Revoke every session EXCEPT the calling one; the current session
-        # and its refresh chain stay alive without re-authentication.
-        rows = (
-            await db.scalars(
-                select(AuthSession)
-                .where(
-                    AuthSession.user_id == principal.user_id,
-                    AuthSession.id != principal.session_id,
+        first_time = user.hashed_password is None
+        if not first_time:
+            if data.current_password is None:
+                raise AppException(
+                    422,
+                    "VALIDATION_ERROR",
+                    "Current password is required to change an existing password",
+                    "current_password",
                 )
-                .order_by(AuthSession.id)
-                .with_for_update()
-            )
+            if not await asyncio.to_thread(
+                verify_password,
+                data.current_password.get_secret_value(),
+                user.hashed_password,
+            ):
+                raise AppException(
+                    401, "INVALID_CREDENTIALS", "Current password is incorrect"
+                )
+        user.hashed_password = await asyncio.to_thread(hash_password, new_plain)
+        # Revoke every session EXCEPT the calling one on a normal change; a
+        # FIRST-TIME set (dual-auth) signs the caller out as well (owner
+        # decision 2026-12-11): the fresh password must be exercised through a
+        # fresh sign-in, and the client profile is stale the moment the flag
+        # flips.
+        query = select(AuthSession).where(AuthSession.user_id == principal.user_id)
+        if not first_time:
+            query = query.where(AuthSession.id != principal.session_id)
+        rows = (
+            await db.scalars(query.order_by(AuthSession.id).with_for_update())
         ).all()
         for row in rows:
             if not row.revoked_at:
@@ -416,13 +471,18 @@ async def change_password(
                 actor_user_id=principal.user_id,
                 target_user_id=principal.user_id,
                 action="password_changed",
-                details={"session_kept": str(principal.session_id)},
+                details={"session_kept": None if first_time else str(principal.session_id)},
                 request_id=request_id,
             )
         )
     for sid in sids:
         await redis.mark_session_revoked(str(sid))
         await redis.purge_grace(str(sid))
+    if first_time:
+        return {
+            "data": None,
+            "message": "Password set. Please sign in with your new password.",
+        }
     return {
         "data": None,
         "message": "Password changed. Other devices have been signed out.",
@@ -718,6 +778,7 @@ async def oauth(provider: str, raw: str, device: str | None) -> dict:
         raise AppException(
             401, "TOKEN_INVALID", "Provider authentication failed"
         ) from exc
+    notify_new_provider: str | None = None  # §10.6 owner notification, post-commit
     async with transaction() as db:
         account = await db.scalar(
             select(OAuthAccount).where(
@@ -752,21 +813,35 @@ async def oauth(provider: str, raw: str, device: str | None) -> dict:
                 stamp = await sync_stamp(db, user.id)
                 db.add(UserSetting(user_id=user.id, updated_at=stamp))
             user.is_verified = True
-            await db.execute(
+            inserted = await db.scalar(
                 insert(OAuthAccount)
                 .values(user_id=user.id, provider=provider, provider_user_id=pid)
                 .on_conflict_do_nothing(index_elements=["provider", "provider_user_id"])
+                .returning(OAuthAccount.user_id)
             )
-            linked = await db.scalar(
-                select(OAuthAccount).where(
-                    OAuthAccount.provider == provider,
-                    OAuthAccount.provider_user_id == pid,
+            if inserted is None:
+                # Lost a concurrent race for this identity — it must be the
+                # same user's row, otherwise the identity is taken.
+                linked = await db.scalar(
+                    select(OAuthAccount).where(
+                        OAuthAccount.provider == provider,
+                        OAuthAccount.provider_user_id == pid,
+                    )
                 )
-            )
-            if linked is None or linked.user_id != user.id:
-                raise AppException(
-                    401, "TOKEN_INVALID", "Provider identity is already linked"
-                )
+                if linked is None or linked.user_id != user.id:
+                    raise AppException(
+                        401, "TOKEN_INVALID", "Provider identity is already linked"
+                    )
+            elif not created:
+                # §10.6: a NEW provider identity attached to a PRE-EXISTING
+                # account is exactly the silent-takeover vector — the owner
+                # gets a notification email as soon as the link commits.
+                notify_new_provider = user.email
         if user is None:
             raise AppException(401, "TOKEN_INVALID", "Provider account is unavailable")
-        return await issue_session(db, user, device)
+        session = await issue_session(db, user, device)
+    if notify_new_provider is not None:
+        email_service.dispatch(
+            "oauth_linked", notify_new_provider, provider=provider
+        )
+    return session

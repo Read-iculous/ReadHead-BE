@@ -1,4 +1,8 @@
-"""User-ID admission for the extension; legacy JWT kept for explicit rollback."""
+"""Admission for business APIs — ADR-01 dual delivery (owner decision
+2026-12-13): the Web Portal presents a Bearer access token (FE-20/FE-37
+shared session) while the extension keeps its X-User-ID header (ADR-17).
+Both clients run against the SAME deployment, so the old startup-time
+either/or is retired; the User-ID fallback stays development-only."""
 
 from dataclasses import dataclass
 from uuid import UUID
@@ -78,10 +82,17 @@ async def get_user_from_jwt(
         return Principal(user.id, session.id, user.role)
 
 
-# Choose once at startup so OpenAPI reflects the active flow, not both schemes.
-get_current_user = (
-    get_user_by_id if get_settings().dev_user_id_auth_enabled else get_user_from_jwt
-)
+# ADR-01 dual delivery: one per-request resolver instead of a startup-time
+# either/or — the Web Portal (Bearer) and the extension (X-User-ID) coexist.
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    x_user_id: str | None = Header(None, alias="X-User-ID"),
+) -> Principal:
+    """Bearer wins when present; otherwise honor the User-ID header
+    (development-gated inside get_user_by_id)."""
+    if credentials is not None:
+        return await get_user_from_jwt(credentials)
+    return await get_user_by_id(x_user_id)
 
 
 async def get_optional_user(

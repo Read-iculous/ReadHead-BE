@@ -110,7 +110,9 @@ def _track(task: asyncio.Task) -> None:
     task.add_done_callback(_tasks.discard)
 
 
-def dispatch(kind: str, to: str, token: str | None = None) -> bool:
+def dispatch(
+    kind: str, to: str, token: str | None = None, provider: str | None = None
+) -> bool:
     """Schedule one email without blocking the HTTP response.
 
     Returns whether a dispatch was initiated (Resend configured); the actual
@@ -137,15 +139,30 @@ def dispatch(kind: str, to: str, token: str | None = None) -> bool:
         html = _wrap(body, "Choose a new password", link)
     elif kind == "oauth_no_password":
         # No reset token exists against a nonexistent credential (§9.5); the
-        # link points at the app, where social sign-in remains available.
+        # link points at the app, where the account's first-time password is
+        # set from Account settings (dual-auth, BE-29).
         link = get_settings().app_base_url
         subject = "Set a password for your ReadHead account"
         body = (
-            "This address signs in with a social provider. Use the link "
-            "below to set a first-time password and enable email/password "
+            "This address signs in with a social provider. Open ReadHead, "
+            "sign in with your social account, then go to Account settings "
+            "to set a first-time password and enable email/password "
             "sign-in as well."
         )
-        html = _wrap(body, "Set my password", link)
+        html = _wrap(body, "Open ReadHead", link)
+    elif kind == "oauth_linked":
+        # §10.6 anti-takeover: a NEW provider identity attached to an existing
+        # account must be visible to the legitimate owner. No token, no CTA
+        # beyond the app itself.
+        link = get_settings().app_base_url
+        provider_name = (provider or "an external").capitalize()
+        subject = "A new sign-in provider was linked to your account"
+        body = (
+            f"Your ReadHead account can now also be signed into with "
+            f"{provider_name}. If this was not you, reset your password "
+            "immediately and contact support."
+        )
+        html = _wrap(body, "Open ReadHead", link)
     else:  # pragma: no cover - internal guard against unknown kinds
         logger.error("email_dispatch_unknown_kind")
         return False

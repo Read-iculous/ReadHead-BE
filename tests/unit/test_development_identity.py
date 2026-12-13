@@ -159,8 +159,32 @@ async def test_user_id_flow_does_not_fall_back_to_bearer(monkeypatch):
     assert response.json()["detail"] == "X-User-ID header is required"
 
 
-@pytest.mark.parametrize("enabled, expected_operations", [(True, 49), (False, 58)])
-def test_startup_selects_only_the_configured_auth_flow(enabled, expected_operations):
+@pytest.mark.asyncio
+async def test_dual_resolver_prefers_bearer_and_falls_back_to_user_id(monkeypatch):
+    """ADR-01 dual delivery: Bearer wins when present; the extension's
+    X-User-ID header is honored only in its absence."""
+    principal = auth.Principal(uuid4(), uuid4(), "user")
+    bearer_principal = auth.Principal(uuid4(), uuid4(), "user")
+    jwt_mock = AsyncMock(return_value=bearer_principal)
+    uid_mock = AsyncMock(return_value=principal)
+    monkeypatch.setattr(auth, "get_user_from_jwt", jwt_mock)
+    monkeypatch.setattr(auth, "get_user_by_id", uid_mock)
+
+    from fastapi.security import HTTPAuthorizationCredentials
+
+    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="tok")
+    out = await auth.get_current_user(credentials=credentials, x_user_id=str(uuid4()))
+    assert out is bearer_principal
+    jwt_mock.assert_awaited_once_with(credentials)
+    uid_mock.assert_not_awaited()
+
+    out = await auth.get_current_user(credentials=None, x_user_id=str(uuid4()))
+    assert out is principal
+    uid_mock.assert_awaited_once()
+
+
+@pytest.mark.parametrize("enabled, expected_operations", [(True, 59), (False, 58)])
+def test_startup_registers_dual_delivery_with_opt_in_profiles(enabled, expected_operations):
     """Build the actual app/OpenAPI in a fresh process without database I/O."""
     environment = dict(os.environ)
     environment["DEV_USER_ID_AUTH_ENABLED"] = str(enabled).lower()
@@ -172,22 +196,19 @@ def test_startup_selects_only_the_configured_auth_flow(enabled, expected_operati
 import os
 from app.main import app
 from app.core.auth import get_current_user, get_user_by_id, get_user_from_jwt
-from app.core.config import get_settings
 schema = app.openapi()
 enabled = os.environ['DEV_USER_ID_AUTH_ENABLED'] == 'true'
 operations = sum(method in {'get','post','patch','delete','put'} for path in schema['paths'].values() for method in path)
 assert operations == int(os.environ['EXPECTED_OPERATIONS']), operations
-assert any(path.startswith('/api/v1/auth/') for path in schema['paths']) != enabled
-assert (get_current_user is get_user_by_id) == enabled
-assert (get_current_user is get_user_from_jwt) != enabled
+# ADR-01 dual delivery: portal JWT auth is ALWAYS registered; the dev
+# User-ID onboarding router stays opt-in.
+assert any(path.startswith('/api/v1/auth/') for path in schema['paths'])
+assert any(path.startswith('/api/v1/profiles') for path in schema['paths']) == enabled
+assert get_current_user not in (get_user_by_id, get_user_from_jwt)
 profile = schema['paths']['/api/v1/users/me']['get']
-if enabled:
-    assert not profile.get('security'), profile
-    assert 'HTTPBearer' not in schema.get('components', {}).get('securitySchemes', {})
-    assert any(p['name'] == 'X-User-ID' and p['in'] == 'header' for p in profile['parameters'])
-    assert get_settings().jwt_secret_key.get_secret_value() == ''
-else:
-    assert profile['security'] == [{'HTTPBearer': []}], profile
+assert profile['security'] == [{'HTTPBearer': []}], profile
+params = {p['name'] for p in profile.get('parameters', [])}
+assert 'X-User-ID' in params, params
 """
     environment["EXPECTED_OPERATIONS"] = str(expected_operations)
     environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])

@@ -187,6 +187,7 @@ async def test_profile_creation_is_ip_limited_even_with_a_spoofed_user_header(
             auth_requests_per_minute=20,
             ai_requests_per_minute=30,
             api_requests_per_minute=120,
+            validate_requests_per_minute=12,
         ),
     )
     limited = AsyncMock()

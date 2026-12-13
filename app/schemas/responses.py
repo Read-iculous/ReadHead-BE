@@ -63,6 +63,9 @@ class UserResponse(PublicModel):
     is_verified: bool
     created_at: datetime
     linked_accounts: list[str] = Field(default_factory=list)
+    # Dual-auth UI (BE-29): whether the account has a password at all —
+    # drives the change vs first-time-set form. The hash itself never leaves.
+    has_password: bool = True
 
 
 class UserWithVerificationResponse(UserResponse):
@@ -92,6 +95,8 @@ class UserSettingResponse(PublicModel):
     default_model: str
     target_language: str
     ui_language: str
+    # BE-37: UI theme ("light"/"dark").
+    ui_theme: str
     explanation_level: str
     accessibility_profile: dict
     proactive_assistance_enabled: bool

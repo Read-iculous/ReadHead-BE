@@ -240,6 +240,71 @@ async def test_forgot_password_neutral_and_timing(
 
 
 @pytest.mark.asyncio
+async def test_reset_password_single_active_link_and_same_password_block(
+    system: SimpleNamespace,
+) -> None:
+    """F04-C6/C8 (owner 2026-12-11): one live link at a time; a reset must
+    actually change the secret, and a same-password refusal keeps the link."""
+    account = await verified_account(system)
+    first = await add_token(system, PasswordResetToken, account["id"], 1800)
+
+    # C8, real issuance path: requesting a link via forgot-password voids the
+    # outstanding helper-inserted one (service-level single-active policy).
+    await system.http.post(
+        "/api/v1/auth/forgot-password", json={"email": account["email"]}
+    )
+    async with system.db() as db:
+        row = await db.scalar(
+            select(PasswordResetToken).where(
+                PasswordResetToken.token_hash == token_hash(first)
+            )
+        )
+        assert row is not None and row.used_at is not None
+
+    second = await add_token(system, PasswordResetToken, account["id"], 1800)
+    # C8: the voided link is refused at the reset endpoint too.
+    voided = await system.http.post(
+        "/api/v1/auth/reset-password",
+        json={"token": first, "new_password": "AnyFreshPassword123!"},
+    )
+    assert voided.status_code == 400
+    assert voided.json()["code"] == "RESET_TOKEN_INVALID"
+
+    # C6: the current password is refused without consuming the live link.
+    same = await system.http.post(
+        "/api/v1/auth/reset-password",
+        json={"token": second, "new_password": PASSWORD},
+    )
+    assert same.status_code == 400
+    assert same.json()["code"] == "SAME_PASSWORD"
+
+    # The refusal left the link live — a real change still goes through.
+    changed = await system.http.post(
+        "/api/v1/auth/reset-password",
+        json={"token": second, "new_password": "NewSecurePassword123!"},
+    )
+    assert changed.status_code == 200
+    login = await system.http.post(
+        "/api/v1/auth/login",
+        json={"email": account["email"], "password": "NewSecurePassword123!"},
+    )
+    assert login.status_code == 200
+
+    # C8: a success also voids any link issued before it — replay is dead.
+    third = await add_token(system, PasswordResetToken, account["id"], 1800)
+    await system.http.post(
+        "/api/v1/auth/reset-password",
+        json={"token": third, "new_password": "EvenNewerPassword123!"},
+    )
+    replay_third = await system.http.post(
+        "/api/v1/auth/reset-password",
+        json={"token": third, "new_password": "ReplayPassword123!"},
+    )
+    assert replay_third.status_code == 400
+    assert replay_third.json()["code"] == "RESET_TOKEN_INVALID"
+
+
+@pytest.mark.asyncio
 async def test_reset_password_revokes_every_session(
     system: SimpleNamespace,
 ) -> None:

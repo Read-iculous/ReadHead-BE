@@ -151,7 +151,7 @@ Phase 17: Measurement & Evaluation Enablement (NFRs / VT-13, VT-18)
   - `app/routers/auth.py`: Endpoints `POST /register`, `POST /login`, `POST /refresh`, `POST /logout`.
 - **Acceptance Criteria**:
   - `POST /register` with valid data returns `201 Created` with User profile object (`id`, `email`, `full_name`, `role`, `status`).
-  - Duplicate registration returns `409 EMAIL_ALREADY_EXISTS`.
+  - Duplicate registration is indistinguishable from a fresh one (same `201` shape, synthetic id, no email dispatched) — anti-enumeration §10.2.
   - Invalid login returns `401 INVALID_CREDENTIALS`.
   - Inactive/suspended user login returns `401 USER_SUSPENDED`.
   - Token hash comparisons use constant-time `secrets.compare_digest` to prevent timing attacks.
