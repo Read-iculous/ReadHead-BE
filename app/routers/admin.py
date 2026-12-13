@@ -62,10 +62,14 @@ async def send_reset_link(
 async def feedback(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
+    rating: Literal["helpful", "unhelpful"] | None = Query(None),
+    report_reason: Literal["inaccurate", "hallucination", "harmful", "other"] | None = Query(None),
     current: Principal = Depends(require_admin),
 ) -> dict:
-    """Read voluntary feedback after PII redaction."""
-    return await admin_service.feedback(current, page, page_size)
+    """Read voluntary feedback after PII redaction, filterable by rating/reason."""
+    return await admin_service.feedback(
+        current, page, page_size, rating=rating, report_reason=report_reason
+    )
 
 
 @router.get("/audit-logs")
