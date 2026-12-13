@@ -1,8 +1,9 @@
 """Administrative moderation and aggregate telemetry without reading content."""
 
+import logging
 from uuid import UUID
 
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError, ResponseError
 from sqlalchemy import func, select
 
 from app.core import redis
@@ -253,7 +254,17 @@ async def telemetry(principal: Principal, timeframe: str) -> dict:
             async with redis.client.pipeline(transaction=False) as pipe:
                 for minute in range(start, min(start + 500, end + 1)):
                     pipe.hgetall(f"metrics:{minute}")
-                for row in await pipe.execute():
+                try:
+                    rows = await pipe.execute()
+                except ResponseError as exc:
+                    # One poisoned bucket (a non-hash key under metrics:*) must
+                    # not take the whole timeframe down — skip it and keep the
+                    # healthy aggregate. Redis being DOWN still degrades below.
+                    logging.getLogger(__name__).warning(
+                        "telemetry_bucket_skipped reason=%s", exc
+                    )
+                    continue
+                for row in rows:
                     for key in totals:
                         totals[key] += float(row.get(key, 0))
     except RedisError as exc:

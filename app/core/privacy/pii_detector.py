@@ -21,6 +21,12 @@ PATTERNS = {
     "email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
     "national_id": re.compile(r"\b(?:\d{3}-\d{2}-\d{4}|\d{12})\b"),
     "financial_number": re.compile(r"\b(?:\d[ -]?){13,19}\b"),
+    # Phone (F06-C8): requires a +country prefix (bare or parenthesised) or a
+    # leading 0 with 10+ total digits so versions, IPs, prices (1.500.000)
+    # and dates never match.
+    "phone": re.compile(
+        r"(?<!\d)(?:\(\s*\+\d{1,3}\)\s*|\+\d{1,3}[\s.-]?|0)(?:\d[\s.-]?){8,11}\d(?!\d)"
+    ),
 }
 
 
