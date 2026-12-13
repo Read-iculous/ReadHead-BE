@@ -168,17 +168,26 @@ async def test_telemetry_purge_removes_only_expired_buckets(system) -> None:
     """Expired metrics keys are deleted; current-minute keys survive."""
     live_key = f"metrics:{int(time.time() // 60)}"
     old_key = f"metrics:{int(time.time() // 60) - 40 * 1440}"
-    await system.cache.set(live_key, "keep", ex=600)
-    await system.cache.set(old_key, "purge", ex=31 * 86400)
-    affected = await maintenance.purge_telemetry_buckets(
-        retention_days=31, batch_size=100
-    )
-    assert await system.cache.get(old_key) is None
-    assert await system.cache.get(live_key) == "keep"
-    # Idempotent: an immediate rerun finds nothing further to delete.
-    rerun = await maintenance.purge_telemetry_buckets(retention_days=31, batch_size=100)
-    assert rerun == 0
-    assert affected >= 0
+    # The fixture's Redis is the shared dev instance: the probe keys are plain
+    # SETs (not HINCRBY buckets) and one of them lands on the CURRENT minute,
+    # so a crash or a slow TTL would leave a string key that poisons
+    # /admin/telemetry (HGETALL → WRONGTYPE). Always clean both up.
+    try:
+        await system.cache.set(live_key, "keep", ex=600)
+        await system.cache.set(old_key, "purge", ex=31 * 86400)
+        affected = await maintenance.purge_telemetry_buckets(
+            retention_days=31, batch_size=100
+        )
+        assert await system.cache.get(old_key) is None
+        assert await system.cache.get(live_key) == "keep"
+        # Idempotent: an immediate rerun finds nothing further to delete.
+        rerun = await maintenance.purge_telemetry_buckets(
+            retention_days=31, batch_size=100
+        )
+        assert rerun == 0
+        assert affected >= 0
+    finally:
+        await system.cache.delete(live_key, old_key)
 
 
 @pytest.mark.asyncio
