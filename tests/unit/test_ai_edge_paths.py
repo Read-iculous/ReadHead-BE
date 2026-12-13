@@ -217,6 +217,19 @@ def test_pii_detector_covers_natural_language_and_key_value_secrets():
     assert types == []
 
 
+def test_pii_detector_masks_phone_numbers_without_false_positives():
+    """F06-C8: phone PII is redacted; versions, dates, IPs and prices are not."""
+    for text in ["+84123456789", "0987654321", "gọi 0987 654 321 nhé", "(+84) 24 3825 1234"]:
+        types, redacted = inspect(text)
+        assert "phone" in types, text
+        assert "+84123456789" not in redacted and "0987654321" not in redacted
+        assert "[REDACTED]" in redacted
+
+    for text in ["version 1.2.3", "2026-12-13", "IP 192.168.1.1", "giá 1.500.000đ", "mã GV 23021716"]:
+        types, _ = inspect(text)
+        assert "phone" not in types, text
+
+
 def test_enforce_audit_flag_controls_consent_log(caplog):
     """The pre-check call must not double-log consent; the re-check logs once."""
     import logging
