@@ -29,15 +29,13 @@ for module in (
 ):
     api_router.include_router(module.router)
 
-# Legacy route registration is disabled in the default User-ID flow:
-# from app.routers import auth
-# api_router.include_router(auth.router)
-# Explicit rollback: set DEV_USER_ID_AUTH_ENABLED=false and restart.
-if not get_settings().dev_user_id_auth_enabled:
-    from app.routers import auth
+# Portal JWT auth (FE-20/FE-37) is registered ALWAYS — the Web Portal and the
+# extension must run against the same deployment (ADR-01 dual delivery, owner
+# decision 2026-12-13). The dev-User-ID onboarding router stays opt-in.
+from app.routers import auth
 
-    api_router.include_router(auth.router)
-else:
+api_router.include_router(auth.router)
+if get_settings().dev_user_id_auth_enabled:
     from app.routers import profiles
 
     api_router.include_router(profiles.router)
