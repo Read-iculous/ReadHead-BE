@@ -108,7 +108,23 @@ async def store(principal: Principal, data: ApiKeyCreateRequest) -> dict:
                 )
                 .returning(UserApiKey)
             )
-            return {"data": public(result.scalar_one(), FIELDS)}
+            stored = result.scalar_one()
+            # F-MODEL-1 (owner report 2026-12-14): the model typed on a BYOK key
+            # used to be PROBE-ONLY and silently discarded — AI calls kept the
+            # seeded `settings.default_model` (gemini-3.5-flash-lite) and no
+            # portal control could change it. Saving an ACTIVE key WITH a model
+            # now makes it the user's real default (provider + model) — chat,
+            # quick actions and the extension model picker all follow
+            # `settings.default_model`. An inactive key never becomes the
+            # default (it would 400 NO_ACTIVE_API_KEY at call time).
+            if data.set_active and data.model and data.model.strip():
+                settings = await settings_for(db, principal.user_id)
+                stamp = await sync_stamp(db, principal.user_id)
+                settings.default_provider = data.provider
+                settings.default_model = data.model.strip()
+                settings.version += 1
+                settings.updated_at = stamp
+            return {"data": public(stored, FIELDS)}
     finally:
         await mutex.release()
 
