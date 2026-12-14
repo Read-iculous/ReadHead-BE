@@ -30,7 +30,8 @@ async def test_active_key_with_model_becomes_the_default(
 ) -> None:
     account = await system.account()
     before = await get_settings(system, account)
-    assert before["default_provider"] is None
+    # Seeded account state (user_setting.py): provider=gemini, model=3.5.
+    assert before["default_provider"] == "gemini"
     assert before["default_model"] == SEEDED_DEFAULT
 
     saved = await system.http.post(
@@ -61,7 +62,8 @@ async def test_key_without_model_keeps_the_default(
     assert saved.status_code == 201
 
     after = await get_settings(system, account)
-    assert after["default_provider"] is None
+    # No model on the key → the seeded default (gemini / 3.5) is untouched.
+    assert after["default_provider"] == "gemini"
     assert after["default_model"] == SEEDED_DEFAULT
 
 
@@ -82,7 +84,8 @@ async def test_inactive_key_never_becomes_the_default(
     assert saved.status_code == 201
 
     after = await get_settings(system, account)
-    assert after["default_provider"] is None
+    # Inactive key → seeded default (gemini / 3.5) is untouched.
+    assert after["default_provider"] == "gemini"
     assert after["default_model"] == SEEDED_DEFAULT
 
 
