@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 
 from app.core.auth import Principal, get_current_user
+from app.core.exceptions import AppException
 from app.schemas.quiz import QuizGenerateRequest, QuizSubmitRequest
 from app.services import quiz_service
 
@@ -49,12 +50,23 @@ async def history(
 
 @router.get("/stats")
 async def stats(
-    start: datetime.date = Query(..., alias="from"),
-    end: datetime.date = Query(..., alias="to"),
+    start: datetime.date | None = Query(None, alias="from"),
+    end: datetime.date | None = Query(None, alias="to"),
+    bucket: Literal["day", "hour"] = Query("day"),
     current: Principal = Depends(get_current_user),
 ) -> dict:
-    """Daily submitted-only quiz aggregates (BE-22, endpoints §6.4)."""
-    return await quiz_service.stats(current, start, end)
+    """Submitted-only quiz aggregates (BE-22, endpoints §6.4).
+
+    `bucket=day` groups by calendar day and REQUIRES `from`/`to`;
+    `bucket=hour` ignores them and returns hourly buckets for the rolling
+    last 24 hours (dashboard chart, owner request 2026-12-16) — they stay
+    optional so the FE day-toggle can call this endpoint bare.
+    """
+    if bucket == "day" and (start is None or end is None):
+        raise AppException(
+            422, "VALIDATION_ERROR", "bucket=day requires both from and to"
+        )
+    return await quiz_service.stats(current, start, end, bucket)
 
 
 @router.get("/{quiz_id}")

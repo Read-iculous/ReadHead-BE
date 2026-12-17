@@ -3,9 +3,10 @@
 Uses the synthetic protocol wire (installed SDKs, mocked HTTP) to prove that
 OpenAI (stream_options.include_usage), Anthropic (message_delta usage) and
 Gemini (usageMetadata) populate `provider.usage`, that missing metadata stays
-`None`, and that a trailing content chunk after the finish reason is absorbed
-instead of being relayed (the "received content after the finish reason"
-failure class seen on OpenAI-compatible hosts).
+`None`, and that a trailing content chunk after the finish reason is relayed
+in order (diag 2026-12-16: FPT/GLM gateways send genuine continuation — e.g.
+the closing quiz-JSON tail — after `finish=stop`, so it must not be dropped)
+while usage metadata from the terminal frames is still captured.
 """
 
 import pytest
@@ -52,15 +53,14 @@ async def test_openai_missing_usage_stays_none(wire: ProviderWire) -> None:
 
 
 @pytest.mark.asyncio
-async def test_openai_trailing_content_after_finish_is_absorbed(
+async def test_openai_trailing_content_after_finish_is_relayed(
     wire: ProviderWire,
 ) -> None:
-    """Late chunks after finish_reason must never reach the SSE consumer."""
+    """Late chunks after finish_reason are genuine continuation (FPT/GLM)."""
     wire.trailing = "LATE-REASONING-DELTA"
     provider = OpenAIProvider("test-key")
     text = await collect(provider)
-    assert "LATE-REASONING-DELTA" not in text
-    assert text == wire.output
+    assert text == wire.output + "LATE-REASONING-DELTA"
     assert provider.finish_reason == "stop"
     assert provider.usage == {"input_tokens": 7, "output_tokens": 13}
 
@@ -84,14 +84,13 @@ async def test_gemini_missing_usage_stays_none(wire: ProviderWire) -> None:
 
 
 @pytest.mark.asyncio
-async def test_gemini_trailing_text_after_finish_is_absorbed(
+async def test_gemini_trailing_text_after_finish_is_relayed(
     wire: ProviderWire,
 ) -> None:
     wire.trailing = "LATE-GEMINI-TEXT"
     provider = GeminiProvider("test-key")
     text = await collect(provider)
-    assert "LATE-GEMINI-TEXT" not in text
-    assert text == wire.output
+    assert text == wire.output + "LATE-GEMINI-TEXT"
     assert provider.usage == {"input_tokens": 7, "output_tokens": 13}
 
 

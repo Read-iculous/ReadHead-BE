@@ -18,16 +18,18 @@ class BaseAIProvider(ABC):
 
     @abstractmethod
     async def generate_stream(
-        self, messages: list[dict], model: str
+        self, messages: list[dict], model: str, max_tokens: int = 4096
     ) -> AsyncGenerator[str, None]:
         """Yield text chunks, closing upstream resources on cancellation."""
         yield ""
 
-    async def generate_complete(self, messages: list[dict], model: str) -> str:
+    async def generate_complete(
+        self, messages: list[dict], model: str, max_tokens: int = 4096
+    ) -> str:
         """Collect a bounded generation through the same no-retry pipeline."""
         parts = []
         size = 0
-        stream = self.generate_stream(messages, model)
+        stream = self.generate_stream(messages, model, max_tokens)
         try:
             async for chunk in stream:
                 size += len(chunk)

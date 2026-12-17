@@ -22,14 +22,13 @@ class GeminiProvider(BaseAIProvider):
         self.usage: dict | None = None
 
     async def generate_stream(
-        self, messages: list[dict], model: str
+        self, messages: list[dict], model: str, max_tokens: int = 4096
     ) -> AsyncGenerator[str, None]:
         self.finish_reason = None
         self.usage = None
-        # Absorb any text arriving after the terminal finishReason frame, the
-        # same "content after the finish reason" failure class as OpenAI
-        # compatible hosts; keep consuming so usageMetadata is still seen.
-        finished = False
+        # Content can arrive after the terminal finishReason frame on some
+        # gateways (same failure class as the OpenAI adapter, diag 2026-12-16)
+        # — it is genuine continuation and must not be dropped.
         if not re.fullmatch(r"[a-zA-Z0-9_.-]+", model):
             raise AppException(422, "VALIDATION_ERROR", "Invalid model name", "model")
         system, turns = HistoryFormatter.normalize(messages)
@@ -42,7 +41,7 @@ class GeminiProvider(BaseAIProvider):
                 for t in turns
             ],
             systemInstruction=dict(parts=[dict(text=system)]),
-            generationConfig=dict(maxOutputTokens=4096),
+            generationConfig=dict(maxOutputTokens=max_tokens),
         )
         try:
             async with shielded_context(
@@ -81,7 +80,7 @@ class GeminiProvider(BaseAIProvider):
                             )
                         for candidate in event.get("candidates", []):
                             for part in candidate.get("content", {}).get("parts", []):
-                                if part.get("text") and not finished:
+                                if part.get("text"):
                                     yield part["text"]
                             reason = candidate.get("finishReason")
                             if isinstance(reason, str):
@@ -89,7 +88,6 @@ class GeminiProvider(BaseAIProvider):
                                     "STOP": "stop",
                                     "MAX_TOKENS": "length",
                                 }.get(reason, reason)
-                                finished = True
                         metadata = event.get("usageMetadata")
                         if isinstance(metadata, dict):
                             # Terminal frame; a later frame simply overwrites.

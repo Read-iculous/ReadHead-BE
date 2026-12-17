@@ -27,7 +27,7 @@ from app.core.database import transaction
 from app.core.exceptions import AppException
 from app.core.security import utcnow
 from app.models.conversation import Conversation, Message
-from app.models.usage import UsageDaily
+from app.models.usage import UsageDaily, UsageHourly
 from app.schemas.ai import AiStreamRequest, ProactiveSuggestRequest
 from app.schemas.common import validate_postgres_text
 from app.services.api_key_service import active_credential
@@ -255,44 +255,73 @@ async def prepare(principal: Principal, data: AiStreamRequest) -> PreparedStream
 async def record_usage(
     user_id: UUID, provider: str, model: str, usage: dict | None
 ) -> None:
-    """Upsert-increment the daily aggregate once per completed generation.
+    """Upsert-increment the daily AND hourly aggregates once per completed generation.
 
     Atomic `ON CONFLICT` increments never lose concurrent completions; rows
     stay aggregate-only (no message IDs, prompts or response content), so
-    Privacy Mode records usage without any content linkage. A recording
-    failure never breaks the completed stream — it is metadata, not content.
+    Privacy Mode records usage without any content linkage. The hourly twin
+    (`usage_hourly`, owner request 2026-12-16) powers the dashboard's
+    last-24-hours chart. A recording failure never breaks the completed
+    stream — it is metadata, not content.
     """
     values = usage or {}
+    now = utcnow()
     try:
         async with transaction() as db:
-            stmt = insert(UsageDaily).values(
+            daily = insert(UsageDaily).values(
                 user_id=user_id,
-                date=utcnow().date(),
+                date=now.date(),
                 provider=provider,
                 model=model,
                 request_count=1,
                 input_tokens=values.get("input_tokens") or 0,
                 output_tokens=values.get("output_tokens") or 0,
-                updated_at=utcnow(),
+                updated_at=now,
             )
             await db.execute(
-                stmt.on_conflict_do_update(
+                daily.on_conflict_do_update(
                     index_elements=["user_id", "date", "provider", "model"],
                     set_=dict(
                         request_count=UsageDaily.request_count + 1,
                         input_tokens=UsageDaily.input_tokens
-                        + func.coalesce(stmt.excluded.input_tokens, 0),
+                        + func.coalesce(daily.excluded.input_tokens, 0),
                         output_tokens=UsageDaily.output_tokens
-                        + func.coalesce(stmt.excluded.output_tokens, 0),
-                        updated_at=utcnow(),
+                        + func.coalesce(daily.excluded.output_tokens, 0),
+                        updated_at=now,
+                    ),
+                )
+            )
+            # Hourly twin — same upsert-increment, floored to the UTC hour so
+            # the "last 24 hours" chart can bucket without a content trail.
+            hourly = insert(UsageHourly).values(
+                user_id=user_id,
+                bucket_hour=now.replace(minute=0, second=0, microsecond=0),
+                provider=provider,
+                model=model,
+                request_count=1,
+                input_tokens=values.get("input_tokens") or 0,
+                output_tokens=values.get("output_tokens") or 0,
+                updated_at=now,
+            )
+            await db.execute(
+                hourly.on_conflict_do_update(
+                    index_elements=["user_id", "bucket_hour", "provider", "model"],
+                    set_=dict(
+                        request_count=UsageHourly.request_count + 1,
+                        input_tokens=UsageHourly.input_tokens
+                        + func.coalesce(hourly.excluded.input_tokens, 0),
+                        output_tokens=UsageHourly.output_tokens
+                        + func.coalesce(hourly.excluded.output_tokens, 0),
+                        updated_at=now,
                     ),
                 )
             )
     except Exception:
         # asyncpg surfaces raw OSError (e.g. ConnectionRefusedError) outside the
         # SQLAlchemyError hierarchy; usage is best-effort metadata and must
-        # never break a completed stream.
-        logger.warning("usage_recording_failed")
+        # never break a completed stream. exc_info keeps the root cause
+        # (constraint/DDL drift) diagnosable from logs alone.
+        logger.warning("usage_recording_failed", exc_info=True)
 
 
 async def persist(
@@ -492,7 +521,12 @@ async def generate(
 
 
 async def complete_source(
-    principal: Principal, url: str, text: str, instruction: str, bypass: bool
+    principal: Principal,
+    url: str,
+    text: str,
+    instruction: str,
+    bypass: bool,
+    max_tokens: int = 4096,
 ) -> str:
     """Run non-streaming quiz/proactive generation through the same policy and key gateway."""
     async with transaction() as db:
@@ -522,7 +556,7 @@ async def complete_source(
     await redis.metric(provider_name)
     try:
         return await asyncio.wait_for(
-            provider.generate_complete(messages, model), timeout=90
+            provider.generate_complete(messages, model, max_tokens), timeout=90
         )
     except TimeoutError as exc:
         raise AppException(

@@ -23,17 +23,17 @@ class OpenAIProvider(BaseAIProvider):
         self.usage: dict | None = None
 
     async def generate_stream(
-        self, messages: list[dict], model: str
+        self, messages: list[dict], model: str, max_tokens: int = 4096
     ) -> AsyncGenerator[str, None]:
         self.finish_reason = None
         self.usage = None
-        # Some OpenAI-compatible hosts (vLLM/LiteLLM gateways, aggregators)
-        # send trailing reasoning-only or content chunks after the terminal
-        # finish_reason frame. Relaying them breaks strict SSE consumers with
-        # "received content after the finish reason", so everything after the
-        # terminal reason is absorbed while the stream is still consumed to
-        # receive the usage chunk (empty choices).
-        finished = False
+        # Content chunks can arrive AFTER the terminal finish_reason frame on
+        # some gateways (diag 2026-12-16: FPT/GLM sends the closing JSON tail
+        # - `"]}` - after finish=stop ~90% of the time). They are genuine
+        # continuation, not junk: dropping them truncated quiz JSON with
+        # "EOF while parsing a list". They are still yielded in order; the
+        # BE SSE protocol only emits its own "done" event after the stream
+        # ends, so relaying them is safe.
         try:
             async with shielded_context(
                 openai.AsyncOpenAI(
@@ -48,7 +48,7 @@ class OpenAIProvider(BaseAIProvider):
                     messages=cast(list[ChatCompletionMessageParam], messages),
                     stream=True,
                     stream_options={"include_usage": True},
-                    max_tokens=4096,
+                    max_tokens=max_tokens,
                 )
                 try:
                     async for event in stream:
@@ -58,8 +58,7 @@ class OpenAIProvider(BaseAIProvider):
                             reason = getattr(choice, "finish_reason", None)
                             if reason is not None:
                                 self.finish_reason = reason
-                                finished = True
-                            if choice.delta.content and not finished:
+                            if choice.delta.content:
                                 yield choice.delta.content
                         if event_usage is not None:
                             # Terminal usage chunk (choices is empty on it).

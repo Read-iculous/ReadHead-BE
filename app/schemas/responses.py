@@ -117,9 +117,15 @@ class UserSettingResponse(PublicModel):
 
 
 class UsageItemResponse(PublicModel):
-    """One daily aggregate row scoped to the requesting owner (BE-20)."""
+    """One usage aggregate row scoped to the requesting owner (BE-20).
 
-    date: date
+    `date` is the UTC calendar day for day/week/month windows, or the ISO
+    UTC hour (`2026-12-16T14:00:00+00:00`) for the rolling 24h `period=hour`
+    chart — hence `str`, not `date`: a strict `date` rejects datetimes with
+    non-zero time (ResponseValidationError 500 with real hourly data).
+    """
+
+    date: str
     provider: str
     model: str
     request_count: int

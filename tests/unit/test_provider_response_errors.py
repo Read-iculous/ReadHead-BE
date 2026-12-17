@@ -69,7 +69,7 @@ async def test_gemini_stream_error_is_classified_before_the_response_closes(
 
 
 @pytest.mark.asyncio
-async def test_gemini_keeps_text_on_terminal_frame_but_absorbs_later_text(monkeypatch):
+async def test_gemini_keeps_text_on_terminal_frame_but_relays_later_text(monkeypatch):
     from app.core.ai import gemini_adapter
 
     original = httpx.AsyncClient
@@ -92,7 +92,7 @@ async def test_gemini_keeps_text_on_terminal_frame_but_absorbs_later_text(monkey
                 )
             ]
         )
-        == "final text"
+        == "final textlate"
     )
     assert provider.finish_reason == "stop"
 
