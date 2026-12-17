@@ -62,12 +62,17 @@ async def update_profile(
     response_model_exclude_none=False,
 )
 async def usage(
-    period: Literal["day", "month"] = "day",
+    period: Literal["day", "week", "month", "hour"] = "day",
     from_: date | None = Query(None, alias="from"),
     to: date | None = None,
     current: Principal = Depends(get_current_user),
 ) -> dict:
-    """Read the authenticated owner's daily AI usage aggregates (BE-20)."""
+    """Read the authenticated owner's AI usage aggregates (BE-20).
+
+    `day`/`week`/`month` return DAILY rows in the `from`/`to` window (the FE
+    groups weeks/months itself); `hour` ignores `from`/`to` and returns
+    hourly rows for the rolling last 24 hours (dashboard chart).
+    """
     return await user_service.get_usage(current, period, from_, to)
 
 

@@ -1,16 +1,16 @@
 """User profile, preferences and account data lifecycle."""
 
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core import redis
 from app.core.auth import Principal
 from app.core.database import transaction
 from app.core.exceptions import AppException
 from app.core.security import utcnow, verify_password
-from app.models.usage import UsageDaily
+from app.models.usage import UsageDaily, UsageHourly
 from app.models.user import OAuthAccount, User
 from app.schemas.common import public
 from app.schemas.user import (
@@ -156,8 +156,52 @@ async def update_settings(principal: Principal, data: UserSettingUpdateRequest) 
 async def get_usage(
     principal: Principal, period: str, start: date | None, end: date | None
 ) -> dict:
-    """Return the owner's daily AI usage aggregates (BE-20, endpoints §3.6)."""
+    """Return the owner's AI usage aggregates (BE-20).
+
+    `day`/`week`/`month` → daily rows in the explicit/derived date window
+    (FE groups weeks and months itself). `hour` → hourly rows for the
+    rolling last 24 hours from `usage_hourly` (`start`/`end` ignored) —
+    each item's `date` is the ISO UTC hour (owner request 2026-12-16).
+    """
     today = utcnow().date()
+    if period == "hour":
+        lower = utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=23)
+        async with transaction() as db:
+            bucket = func.date_trunc("hour", UsageHourly.bucket_hour).label("hour")
+            rows = (
+                await db.execute(
+                    select(
+                        bucket,
+                        UsageHourly.provider,
+                        UsageHourly.model,
+                        func.sum(UsageHourly.request_count).label("request_count"),
+                        func.sum(UsageHourly.input_tokens).label("input_tokens"),
+                        func.sum(UsageHourly.output_tokens).label("output_tokens"),
+                    )
+                    .where(
+                        UsageHourly.user_id == principal.user_id,
+                        UsageHourly.bucket_hour >= lower,
+                    )
+                    .group_by(bucket, UsageHourly.provider, UsageHourly.model)
+                    .order_by(bucket, UsageHourly.provider, UsageHourly.model)
+                )
+            ).all()
+        return {
+            "data": {
+                "period": "hour",
+                "items": [
+                    dict(
+                        date=row.hour.isoformat(),
+                        provider=row.provider,
+                        model=row.model,
+                        request_count=row.request_count,
+                        input_tokens=row.input_tokens,
+                        output_tokens=row.output_tokens,
+                    )
+                    for row in rows
+                ],
+            }
+        }
     if start is None and end is None:
         start = today.replace(day=1) if period == "month" else today
         end = today
@@ -193,7 +237,7 @@ async def get_usage(
             "period": period,
             "items": [
                 dict(
-                    date=row.date,
+                    date=row.date.isoformat(),
                     provider=row.provider,
                     model=row.model,
                     request_count=row.request_count,

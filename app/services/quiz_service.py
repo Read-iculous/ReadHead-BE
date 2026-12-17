@@ -19,6 +19,50 @@ from app.services.ai_service import complete_source
 from app.services.common import lock_user, parse_utc_range, settings_for
 
 
+INSTRUCTION = 'Return ONLY JSON: {"questions":[{"question_id":1,"question_text":"...","options":["...","...","...","..."],"correct_option":0,"explanation":"...source evidence..."}]}. Generate 3 to 5 questions with unique IDs 1..5, exactly 4 options, zero-based correct_option. Use only the page; no invented facts. Escape every double quote inside string values. Keep each explanation under 300 characters. Output one JSON object and nothing else - no markdown fences, no prose.'
+
+# One corrective retry: reasoning models (GLM-5.3 via OpenAI-compatible
+# gateways) intermittently emit malformed JSON - unescaped quotes inside
+# question_text, a stray trailing token - while still reporting
+# finish_reason=stop (diag 2026-12-16, 1/6 attempts on real page text).
+RETRY_INSTRUCTION_SUFFIX = (
+    " Your previous reply was not valid JSON. Reply again with ONLY the"
+    " corrected JSON object - no markdown fences, no prose, all string"
+    ' values valid JSON (escape inner double quotes as \\").'
+)
+
+
+def extract_json_object(raw: str) -> str:
+    """Pull the outermost JSON object out of a model reply.
+
+    Providers intermittently wrap the quiz JSON in markdown fences or
+    surrounding prose; the strict ``model_validate_json`` call rejects any
+    leading/trailing text. Slicing from the first ``{`` to the last ``}``
+    recovers the payload without per-provider formatting promises.
+    """
+    text = raw.strip()
+    if text.startswith("```"):
+        text = "\n".join(text.splitlines()[1:-1]).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        return text[start : end + 1]
+    return text
+
+
+def parse_generated_quiz(raw: str) -> list[dict]:
+    """Validate a model reply into redactable question dicts.
+
+    Raises ValueError/ValidationError - the caller decides whether one
+    corrective retry is worth it before surfacing UPSTREAM_AI_ERROR.
+    """
+    quiz = GeneratedQuiz.model_validate_json(extract_json_object(raw))
+    questions = [q.model_dump() for q in quiz.questions]
+    if len({q["question_id"] for q in questions}) != len(questions):
+        raise ValueError("duplicate question_id")
+    return questions
+
+
 async def generate(principal: Principal, data: QuizGenerateRequest) -> dict:
     """Generate validated multiple choice questions without exposing answer keys."""
     if len(data.page_text.split()) < 20:
@@ -36,24 +80,39 @@ async def generate(principal: Principal, data: QuizGenerateRequest) -> dict:
             raise AppException(
                 503, "SERVICE_DEGRADED", "Private quizzes require temporary caching"
             ) from exc
-    instruction = 'Return ONLY JSON: {"questions":[{"question_id":1,"question_text":"...","options":["...","...","...","..."],"correct_option":0,"explanation":"...source evidence..."}]}. Generate 3 to 5 questions with unique IDs 1..5, exactly 4 options, zero-based correct_option. Use only the page; no invented facts.'
-    raw = await complete_source(
-        principal, data.page_url, data.page_text, instruction, data.bypass_protection
-    )
-    try:
-        clean = raw.strip()
-        if clean.startswith("```"):
-            clean = "\n".join(clean.splitlines()[1:-1])
-        quiz = GeneratedQuiz.model_validate_json(clean)
-        questions = [q.model_dump() for q in quiz.questions]
-        if len({q["question_id"] for q in questions}) != len(questions):
-            raise ValueError()
-    except (ValueError, ValidationError) as exc:
+    questions: list[dict] | None = None
+    # Both failure classes warrant the corrective retry (diag 2026-12-16):
+    # - parse failure on finish_reason=stop (malformed JSON from reasoning
+    #   models), raising ValueError/ValidationError;
+    # - a truncated reply raising UPSTREAM_AI_ERROR mid-pipeline (reasoning
+    #   token budget can still clip content even with a raised max_tokens).
+    last_error: Exception | None = None
+    for prompt in (INSTRUCTION, INSTRUCTION + RETRY_INSTRUCTION_SUFFIX):
+        try:
+            raw = await complete_source(
+                principal,
+                data.page_url,
+                data.page_text,
+                prompt,
+                data.bypass_protection,
+                max_tokens=8192,
+            )
+            questions = parse_generated_quiz(raw)
+            break
+        except (ValueError, ValidationError) as exc:
+            last_error = exc
+        except AppException as exc:
+            # Only a mid-stream provider failure is transient enough to retry;
+            # auth/config errors (4xx) fail fast.
+            if exc.code != "UPSTREAM_AI_ERROR":
+                raise
+            last_error = exc
+    if questions is None:
         raise AppException(
             502,
             "UPSTREAM_AI_ERROR",
             "Provider returned an invalid quiz; retry manually",
-        ) from exc
+        ) from last_error
     qid = uuid4()
     async with transaction() as db:
         # Every cache write shares deletion's user lock, including initially private requests.
@@ -265,15 +324,28 @@ async def history(
     )
 
 
-async def stats(principal: Principal, start, end) -> dict:
-    """Daily submitted-only aggregates for the dashboard chart."""
-    start, end = parse_utc_range(start, end)
-    day = func.date(func.timezone("UTC", QuizRecord.created_at)).label("day")
+async def stats(principal: Principal, start, end, bucket: str = "day") -> dict:
+    """Submitted-only aggregates for the dashboard chart.
+
+    `bucket=day` (default) → per calendar day in the `from`/`to` window.
+    `bucket=hour` → per UTC hour over the rolling last 24 hours (`start`
+    and `end` are ignored); each item's `date` is the ISO UTC hour.
+    """
+    now = utcnow()
+    if bucket == "hour":
+        lower = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=23)
+        upper = lower + timedelta(hours=24)
+    else:
+        start, end = parse_utc_range(start, end)
+        lower = datetime.combine(start, time.min, tzinfo=timezone.utc)
+        upper = lower + (end - start).days * timedelta(days=1) + timedelta(days=1)
+    if bucket == "hour":
+        day = func.date_trunc("hour", func.timezone("UTC", QuizRecord.created_at)).label("day")
+    else:
+        day = func.date(func.timezone("UTC", QuizRecord.created_at)).label("day")
     ratio = QuizRecord.score.cast(Float) / func.jsonb_array_length(
         QuizRecord.questions_payload
     )
-    lower = datetime.combine(start, time.min, tzinfo=timezone.utc)
-    upper = lower + (end - start).days * timedelta(days=1) + timedelta(days=1)
     filters = [
         QuizRecord.user_id == principal.user_id,
         QuizRecord.score.is_not(None),

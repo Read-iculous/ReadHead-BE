@@ -20,7 +20,7 @@ class ClaudeProvider(BaseAIProvider):
         self.usage: dict | None = None
 
     async def generate_stream(
-        self, messages: list[dict], model: str
+        self, messages: list[dict], model: str, max_tokens: int = 4096
     ) -> AsyncGenerator[str, None]:
         self.finish_reason = None
         self.usage = None
@@ -34,7 +34,7 @@ class ClaudeProvider(BaseAIProvider):
                         model=model,
                         system=system,
                         messages=cast(Any, turns),
-                        max_tokens=4096,
+                        max_tokens=max_tokens,
                     )
                 ) as stream:
                     async for token in stream.text_stream:
