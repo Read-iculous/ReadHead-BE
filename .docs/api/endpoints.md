@@ -1,4 +1,4 @@
-# API Endpoints Specification
+﻿# API Endpoints Specification
 
 > **Luồng hiện tại (2026-12-13): ADR-01 dual delivery.** Cả hai scheme sống đồng thời trên cùng một deployment (quyết định owner 2026-12-13 — Web Portal và extension phải chạy cùng nhau). API nghiệp vụ nhận **Bearer JWT** (portal, FE-20/FE-37 phiên chia sẻ) hoặc **`X-User-ID: <UUID user active>`** (extension, ADR-17) — Bearer ưu tiên khi có mặt; khi không có Bearer, header User-ID được chấp nhận nếu `DEV_USER_ID_AUTH_ENABLED=true` (chỉ development). Các route `/api/v1/auth/*` (login/register/OAuth/refresh/logout/verify/reset) được đăng ký **luôn luôn**; `/profiles` (onboarding dev) chỉ đăng ký khi flag bật. JWT secret vẫn bắt buộc cho portal ở production; flag User-ID bị cấm ở production (`config.validate_secrets`).
 
@@ -343,12 +343,22 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       "ui_language": "vi",
       "ui_theme": "light",
       "explanation_level": "standard",
-      "personalization_consent": false,
       "persona": "general",
       "dwell_tracking_enabled": true,
       "gaze_assist_enabled": false,
       "presentation_mode": "bubble",
       "auto_quiz_enabled": false,
+      "rerender_enabled": false,
+      "rerender_config": {
+        "font_family": "OpenDyslexic",
+        "font_size": 16,
+        "letter_spacing": 0.0,
+        "line_height": 1.5,
+        "bionic": true,
+        "bionic_ratio": 0.4,
+        "column_width": 640,
+        "word_break": "normal"
+      },
       "accessibility_profile": {
         "dyslexia_font": true,
         "font_size_delta": 2,
@@ -366,7 +376,6 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-- **Status**: the `personalization_consent` field in this response is **Live since BE-23**; the `ui_language` field (column + enum validation) is **Live since BE-21**. The `persona`, `dwell_tracking_enabled` and `gaze_assist_enabled` fields are **Live since BE-35**. The `presentation_mode` and `auto_quiz_enabled` fields are **Live since BE-36**.
 
 ### 3.4 PATCH `/api/v1/users/me/settings`
 - **Description**: Update user preferences or accessibility settings. Requires optimistic version lock.
@@ -380,12 +389,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   - `ui_language` (extension UI language) accepts only `vi` or `en`; any other value returns `400 UNSUPPORTED_LANGUAGE` (with `field="ui_language"`). It governs interface text only and is intentionally separate from translation.
   - `target_language` (translation output) accepts one of the supported translation languages: `vi`, `en`, `ja`, `zh`, `ko`, `fr`, `de`, `es`; any other value returns `400 UNSUPPORTED_LANGUAGE` (with `field="target_language"`).
 - **`ui_theme` (BE-37, Live)**: UI theme for the web portal and extension surfaces — `light` (default) or `dark`; any other value returns `422 VALIDATION_ERROR` with `field="ui_theme"`. Persisted and synced like any other settings field (§8), so a theme change propagates to the extension surfaces on their next settings sync (validation F16-C2).
-- **`personalization_consent` (boolean, ADR-017)**: Explicit opt-in for using `reading_history` and AI interactions for personalization. Semantics:
-  - Defaults to `FALSE` and is **independent of `privacy_mode_enabled`** — enabling Privacy Mode does not change consent, and revoking consent does not enable Privacy Mode (and vice versa).
-  - Revoking consent sets the flag to `FALSE` only; it does **NOT** delete previously stored data (the client prompts the user about existing data).
-  - Takes effect immediately: the flag is re-read under the user row lock before any personalization use (ISSUE-015 pattern, ADR-017).
-  - The field is part of the synchronized `settings` entity (§8), so revocation propagates to all devices.
-- **`persona` (BE-35, Live)**: audience profile steering the AI system prompt — one of `general` (default), `student`, `researcher`, `accessibility`, `language_learner` (mirrors `user-validation-plan.md` §2). Any other value returns `422 VALIDATION_ERROR` with `field="persona"`. Persona guidance is appended to the system prompt at generation time (`PERSONA_INSTRUCTIONS`, `app/core/ai/grounding.py`) for streaming and non-streaming (quiz/proactive) calls alike; it never alters content policy, privacy gating or citation rules.
+- **`persona` (BE-35, Live)**: audience profile steering the AI system prompt — one of `general` (default), `student`, `researcher`, `accessibility`, `language_learner` (mirrors `user-validation-plan.md` §2). Any other value returns `422 VALIDATION_ERROR` with `field="persona"`. Persona guidance is appended to the system prompt at generation time (`PERSONA_INSTRUCTIONS`, `app/core/ai/grounding.py`) for streaming and non-streaming (quiz/proactive) calls alike; it never alters content policy, privacy gating or citation rules. Persona fragments are conditional rules (reader assumptions + "match the reply to the question"), not a fixed register, so a casual question to a `researcher` still gets a direct brief answer.
+- **Prompt axes (Live)**: the system prompt composes three independent fragments in `app/core/ai/grounding.py`: persona (above), explanation depth (`LEVEL_INSTRUCTIONS` — concrete default-depth rules per `simple`/`standard`/`expert`, replacing the bare depth label) and purpose (`purpose_instruction` — `chat` for conversational tasks/proactive, `quiz` for `POST /quiz/generate`, which adds Bloom-level mix, realistic-misconception distractor and per-question `[p-N]` anchoring rules on top of the JSON-only instruction). Quiz generation receives the caller's persona + level, so e.g. a `language_learner` audience shapes question style; difficulty is never labeled by the model.
 - **Per-feature assist toggles (BE-35, Live)**: three independent switches, each persisted and synced like any other settings field:
   - `dwell_tracking_enabled` (default `true`): user-facing switch for the client-side local dwell-time heuristic feeding proactive suggestions (Feature G). Privacy Mode and the domain blacklist still apply on top of it.
   - `gaze_assist_enabled` (default `false`): reserved for the planned client-side ONNX gaze tracking (ADR-18, GZ-001..009); no behavioral effect while the feature is unshipped.
@@ -393,7 +398,20 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Spec v2 fields (BE-36, Live)**: two extension-surface preferences from the FE Spec v2 (FE gap register **GAP-08**, owner decision 2026-12-07 — the BE owns the fields, so the FE can stop treating them as device-local):
   - `presentation_mode` — which surface hosts the extension chat: `bubble` (default, in-page floating bubble) or `side_panel` (Chrome side panel). Any other value returns `422 VALIDATION_ERROR` with `field="presentation_mode"`; the DB CHECK constraint mirrors the enum.
   - `auto_quiz_enabled` (default `false`): automatic quiz generation during reading. The FE keeps it opt-in.
-  - Both are persisted and synced like any other settings field: PATCH omitting them leaves stored values unchanged, and `/sync` push/pull round-trips them (§8.2).
+  - `quiz_prompt_enabled` (default `true`): opt-out for the FE-13 bottom-of-article quiz completion prompt — the chip that offers a comprehension quiz when the reader reaches the end of a long article. Independent of `proactive_assistance_enabled` in the data model (each assist feature has its own switch); the FE Settings UI nests it as a sub-row of the proactive master toggle. Distinct from `auto_quiz_enabled` (FE-36 auto-generation): this field only removes the *suggestion* chip, never the quiz surfaces themselves.
+  - All three are persisted and synced like any other settings field: PATCH omitting them leaves stored values unchanged, and `/sync` push/pull round-trips them (§8.2).
+- **Re-render config (BE-38, Live)**: the on-demand page re-render feature (pretext Reader overlay, ADR-024) — two fields persisted and synced like any other settings field:
+  - `rerender_enabled` (default `false`): master switch. It gates the on-page **Re-render button** in the extension (the overlay never runs automatically — activation is always an explicit user press per page) and the config sub-rows in Settings.
+  - `rerender_config` (JSONB): the full `@chenglou/pretext` parameter surface, exposed **verbatim** (owner decision 2026-12-18 — NOT mapped onto the legacy `accessibility_profile`, which stays untouched for contract stability):
+    - `font_family` — `OpenDyslexic` (default) | `system_sans` | `system_serif`
+    - `font_size` — px, 12..28 (default 16)
+    - `letter_spacing` — CSS px, -0.5..4 (default 0)
+    - `line_height` — multiplier, default 1.5 (design-system presets 1.5/1.75/2.0; the schema allows the full 1..3 range)
+    - `bionic` (default `true`) + `bionic_ratio` — bold prefix ratio 0.1..0.6 (default 0.4)
+    - `column_width` — pretext `maxWidth` px, 320..800 (default 640)
+    - `word_break` — `normal` (default) | `keep-all`
+    - Out-of-range numeric values return `422 VALIDATION_ERROR` with the offending field; a partial `rerender_config` PATCH is merged onto the stored object server-side (same rule as `accessibility_profile`), so omitted knobs keep their values.
+  - `whiteSpace` is not configurable — the overlay pins it in code (web paragraphs are LTR prose; RTL paragraphs are skipped by the overlay entirely).
 - Domain blacklist matching normalizes hosts and patterns to IDNA and strips the DNS root dot after conversion. Unicode root-dot forms U+3002 / U+FF0E / U+FF61 cannot bypass a blocked hostname; wildcard semantics are preserved. `blacklisted_domains` accepts at most **100 entries**, each a hostname pattern of at most 255 characters without `/` or `:` — violations return `422 VALIDATION_ERROR`.
 - **Status**: the `400 UNSUPPORTED_LANGUAGE` validation for `ui_language`/`target_language` is **Live since BE-21**. The `409 SETTINGS_VERSION_CONFLICT` and `400 INVALID_PROVIDER_MODEL_PAIR` codes are **Live since BE-32** (2026-12-04); the pair check is enforced inside the shared PATCH/sync normalization helper, so sync push `settings` mutations carry the same `400 INVALID_PROVIDER_MODEL_PAIR` while version conflicts on sync push remain `409 SYNC_CONFLICT`.
 - **Error codes**: `409 SETTINGS_VERSION_CONFLICT` (stale `version`), `400 INVALID_PROVIDER_MODEL_PAIR` (`default_model` not in `default_provider`'s set), `400 UNSUPPORTED_LANGUAGE` (Live — BE-21), `400 UNSUPPORTED_PROVIDER`, `422 VALIDATION_ERROR` (missing `version`, wrong types, NUL/invalid text).
@@ -408,6 +426,17 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       "explanation_level": "standard",
       "presentation_mode": "side_panel",
       "auto_quiz_enabled": true,
+      "rerender_enabled": true,
+      "rerender_config": {
+        "font_family": "OpenDyslexic",
+        "font_size": 18,
+        "letter_spacing": 0.5,
+        "line_height": 1.75,
+        "bionic": true,
+        "bionic_ratio": 0.5,
+        "column_width": 680,
+        "word_break": "normal"
+      },
       "accessibility_profile": {
         "dyslexia_font": true,
         "font_size_delta": 2,
@@ -425,7 +454,6 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     }
   }
   ```
-  Shape per `UserSettingResponse` in `app/schemas/responses.py`; `ui_language` is **Live since BE-21**; `personalization_consent` is **Live since BE-23**; `presentation_mode`/`auto_quiz_enabled` are **Live since BE-36**.
 
 ### 3.5 PATCH `/api/v1/users/me` (Profile & Email Change — BE-19, **implemented 2026-11-29**)
 - **Description**: Update profile fields. `full_name` (display name) is a simple write. Changing `email` is a verified transition:
@@ -466,7 +494,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Data caveats**: Numbers may be under-counted for streams cancelled mid-flight before the provider's usage frame; missing usage metadata stores zeros. `usage_daily` is NOT part of `/sync` (§8).
 - **Privacy guard**: Admin endpoints expose NO per-user usage in the MVP; this endpoint serves only the authenticated owner.
 - **Auth**: Required
-- **Query Params**: `period=day` (`day` | `month`), `from=YYYY-MM-DD`, `to=YYYY-MM-DD` (defaults: current day / current month; bounded range e.g. max 366 days → out-of-range returns `422 VALIDATION_ERROR`)
+- **Query Params**: `period=day` (`day` | `month` | `week` | `hour`), `from=YYYY-MM-DD`, `to=YYYY-MM-DD` (defaults: current day / current month; bounded range e.g. max 366 days → out-of-range returns `422 VALIDATION_ERROR`)
+- **Hour buckets (F-MODEL-3, Live since 2026-12-19)**: `period=hour` additionally accepts `date=YYYY-MM-DD` + `tz_offset_minutes` (minutes EAST of UTC, e.g. `420` for UTC+7) → returns the 24 UTC hour buckets covering that LOCAL calendar day (each item's `date` is the ISO UTC hour; the FE re-keys to the viewer's wall clock). Without `date`, the legacy rolling-last-24h window applies. Comparisons run against `timezone('UTC', bucket_hour)` — never the raw timestamptz column, whose naive bounds would shift with the PG session timezone.
 - **Response**: `200 OK`
   ```json
   {
@@ -523,7 +552,6 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 
 ### 3.8 GET `/api/v1/users/me/reading-insights` (Comprehension Insights — Tầng 2)
 - **Description**: Rule-based comprehension insight aggregates per `(user, domain)` (Tầng 2), computed **on-the-fly** from `quiz_records` and `messages`⋈`conversations` — no new table, no ML, no sync entity. Dwell/reading time is only a secondary signal. Thresholds and rules are **configuration constants/env values, never hard-coded logic**, so tuning does not require code changes. See ADR-018.
-- **Consent gate (ADR-017)**: *Viewing* the insight requires NO consent — it aggregates the user's own data and is returned whenever sufficient data exists. *Using* the insight to modulate AI behavior (e.g. the proactive `insight` field, §5.3) DOES require `personalization_consent`, re-read under the user row lock at the point of use per ADR-017. This endpoint therefore always returns the data; enforcement lives in §5.3.
 - **Privacy Mode**: While Privacy Mode is enabled no new signals are written (no history rows, no conversations/messages, no persistent quizzes). Aggregates are computed exclusively from previously stored rows; the response degrades naturally as old data ages out of the range.
 - **Reset semantics**: Because everything is computed on-the-fly, deleting the underlying data (`DELETE /reading/history`, bulk/single conversation delete, account deletion) immediately resets the signals — there is no cached aggregate to purge.
 - **Auth**: Required
@@ -574,6 +602,24 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
 - **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password` — no hash change, no revocation; consistent with login §2.2 and change-email §3.5), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL; missing `current_password` on an account that HAS a password, with `field="current_password"`).
 - **Status**: **Live since BE-29**; dual-auth first-time set completed 2026-12-11 (validation follow-up).
+
+### 3.10 POST `/api/v1/users/me/feedback` (System Feedback — F-FDBK, **Live since 2026-12-19**)
+- **Description**: Submit one free-form system feedback (bug report / suggestion / question) from the Web Portal account page. Stored verbatim in `system_feedback` for admin triage (§5.6); NOT the per-message AI rating channel (§5.4). Submissions are never AI prompts — Privacy Mode does not suppress them.
+- **Auth**: Required (general rate bucket)
+- **Request Body**:
+  ```json
+  {"category": "bug", "message": "Chart Ngày về 0 mỗi sáng.", "page_url": "https://portal/dashboard"}
+  ```
+  `category` ∈ `bug | suggestion | question | other` (default `other`); `message` 5–4000 chars (required); `page_url` optional context (≤2048 chars, auto-filled by the FE with `location.href`).
+- **Response**: `200 OK` — `{"data": {id, user_id, category, message, page_url, status: "open", created_at, updated_at}}`
+- **Error codes**: `422 VALIDATION_ERROR` (message length, unknown category).
+- **Status**: Live since 2026-12-19 (migration `0022_add_system_feedback`).
+
+### 3.11 GET `/api/v1/users/me/feedback` (Own System Feedback — F-FDBK, **Live since 2026-12-19**)
+- **Description**: The authenticated owner's own submissions, newest first, with their triage status — the account page renders this so a report never disappears into a void.
+- **Auth**: Required
+- **Query Params**: `page` (default 1), `page_size` (default 20, max 50)
+- **Response**: `200 OK` — paginated envelope (`items`, `total`, `page`, `page_size`, `total_pages`); each item has NO `user_email` (the owner knows who they are).
 
 ---
 
@@ -777,6 +823,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "bypass_protection": false
   }
   ```
+- **Per-request provider/model overrides (F-MODEL-2, Live since 2026-12-18)**: the request additionally accepts optional `provider` and `model` — the content script forwards the persisted Side Panel ModelSelector pick so the dwell hint follows the model the user chose. Resolution mirrors §6.1/§5.1 (explicit provider wins over `settings.default_provider`; omitted model falls back to the account default when the provider matches, else the provider's built-in default; `custom` without a resolvable model returns `422 VALIDATION_ERROR` with `field="model"`). Absent fields keep the account default.
 - **Dwell-time bound (Live since BE-31)**: `dwell_time_seconds` is bounded above at **3600** seconds; larger values return `422 VALIDATION_ERROR` with `field="dwell_time_seconds"` before any LLM dispatch.
 - **Response**: `200 OK`
   ```json
@@ -785,36 +832,14 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
       "has_suggestion": true,
       "suggestion_type": "key_concept",
       "hint": "This paragraph introduces Quantum Decoherence. Would you like a brief explanation?",
-      "suggested_action": "explain",
-      "insight": {
-        "domain_difficulty": "medium",
-        "suggested_action": "quiz"
-      }
+      "suggested_action": "explain"
     }
   }
   ```
-- **Insight-driven enrichment (Comprehension Insight, ADR-018 — optional field, Live since BE-24)**: The response MAY include an optional `insight` object `{domain_difficulty, suggested_action}` when the backend's on-the-fly per-domain aggregate (computed exactly like `GET /users/me/reading-insights`, §3.8, over the trailing `INSIGHT_PROACTIVE_RANGE_DAYS` window, default 90 days) indicates elevated difficulty (`medium`/`high`) for the current domain. `suggested_action` is `"quiz"` for elevated signals. Rules:
-  - **Consent gate**: `insight` is added **ONLY** when `personalization_consent == true`, re-read under the user row lock at request time (ADR-017). Without consent the field is never present — the plain hint still works, since it does not use personal data.
-  - **Daily cap**: insight enrichment is capped at **2 per day per domain** (configurable; Redis counter with 24h TTL). When the cap is reached, `insight` is omitted but the ordinary hint still functions per the existing dedup rules.
-  - **Dismissal memory**: If the user dismisses this insight-type suggestion via `POST /ai/proactive/dismiss` (§5.3a), a Redis TTL cache (24h) suppresses further insight enrichment for that (user, domain) — separate from the 5-minute paragraph dedup cache, which continues to govern the plain hint.
-  - **Privacy Mode**: no new signals are recorded and the aggregate reads only previously stored rows; without consent or with insufficient data the field is simply absent.
-  - **Cap accounting**: the daily cap is consumed only when a suggestion actually completes with the `insight` field attached — upstream errors and plain (unenriched) hints never spend cap quota. Cap and dismissal are checked before the provider dispatch; both are Redis-only and silently skipped in degraded mode.
+- **Insight enrichment removed (2026-12-18)**: the optional `insight` field and the `/api/v1/ai/proactive/dismiss` report endpoint were removed together with `personalization_consent` (owner decision — no perceivable reader value; see migrations.md and ADR-017/ADR-018 notes). The plain hint path is unaffected; dashboard insights (§3.8) remain.
 - **Blacklisted domain**: a `page_url` whose host matches the user's domain blacklist returns `400 DOMAIN_BLOCKED_BY_PRIVACY` before any LLM dispatch — the same non-bypassable domain-level control as §5.1.
 - **Rate bucket**: shares the **AI bucket** (`AI_REQUESTS_PER_MINUTE`, 30/min default) with `/ai/stream` and quiz generate; exceeding it returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
 - **Error codes**: `400 DOMAIN_BLOCKED_BY_PRIVACY` (blacklisted domain), `422 VALIDATION_ERROR` (malformed body; the `dwell_time_seconds` upper bound of **3600** is Live since BE-31), `502 UPSTREAM_AI_ERROR` / `502 UPSTREAM_QUOTA_EXCEEDED` (upstream faults; a provider-side 429 maps onto `UPSTREAM_QUOTA_EXCEEDED`, no new code), `429 RATE_LIMIT_EXCEEDED` (AI bucket, `Retry-After`).
-
-### 5.3a POST `/api/v1/ai/proactive/dismiss` (Insight Dismissal — BE-24, ADR-018)
-- **Description**: Report that the user dismissed an insight-type proactive suggestion for the current page's domain. The backend caches a 24h suppression for that `(user, domain)` via the Redis key `insight_dismissed:{user_id}:{domain}` (TTL 24h, idempotent — repeated calls refresh nothing beyond the existing window). Subsequent `POST /ai/proactive-suggest` responses for that domain omit the optional `insight` field for 24h while the plain hint continues to work. The call is intentional-noise tolerant: an unknown domain simply caches a suppression that never matches anything.
-- **Why the endpoint exists**: the FE only renders and dismisses the insight chip locally (its own 5-minute fatigue cooldown); the 24h BE-owned dismissal cache requires the client to report the dismissal — this endpoint is that report channel (docs gap closed 2026-12-04).
-- **Auth**: Required
-- **Request Body**:
-  ```json
-  { "page_url": "https://example.com/article" }
-  ```
-- **Response**: `204 No Content`
-- **Privacy**: Redis-only, never persisted to PostgreSQL, never part of `/sync`; degraded Redis mode makes the dismissal a no-op (enrichment resumes).
-- **Rate bucket**: **AI bucket** (same `AI_REQUESTS_PER_MINUTE` family as §5.3 — the dismissal accompanies an AI surface action; the FE calls it at most once per user dismissal).
-- **Status**: **Live since BE-24**.
 
 ### 5.4 POST `/api/v1/ai/feedback` (BR-15 — Evaluation & User Feedback)
 - **Description**: Submit a helpful/unhelpful rating or inaccuracy report for an AI response.
@@ -878,6 +903,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "bypass_protection": false
   }
   ```
+- **Per-request provider/model overrides (F-MODEL-2, Live)**: the request additionally accepts optional `provider` (`openai`/`gemini`/`claude`/`custom`) and `model` (1–200 chars) — the Side Panel's ModelSelector selection rides along with panel-triggered generations. Resolution mirrors the chat turn path: an explicit `provider` wins over `settings.default_provider`; an omitted `model` uses `settings.default_model` when the provider matches the account default, else the provider's built-in default; `custom` without a resolvable model returns `422 VALIDATION_ERROR` with `field="model"`. Absent fields (content-script triggers: the FE-13 completion chip, FE-36 dwell auto-gen) keep the account default. An override pointing at a provider without an active key returns `400 NO_ACTIVE_API_KEY`.
 - **Response**: `200 OK`
   ```json
   {
@@ -966,7 +992,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 6.4 GET `/api/v1/quiz/stats` (Quiz Statistics — BE-22, **implemented 2026-12-03**)
 - **Description**: Daily aggregate quiz statistics for the dashboard chart. Same persistent-history scope and Privacy-Mode exclusion as §6.3; same **general** rate bucket.
 - **Auth**: Required
-- **Query Params**: `from`, `to` — `YYYY-MM-DD` UTC, required bounded range (max 366 days; out-of-range returns `422 VALIDATION_ERROR`).
+- **Query Params**: `from`, `to` — `YYYY-MM-DD` UTC, required bounded range (max 366 days; out-of-range returns `422 VALIDATION_ERROR`). `bucket=hour` (dashboard line chart) instead accepts `date=YYYY-MM-DD` + `tz_offset_minutes` (F-MODEL-3, Live since 2026-12-19): the 24 UTC hour buckets covering that LOCAL calendar day, each item's `date` the ISO UTC hour; without `date` the legacy rolling-last-24h window applies.
 - **Response**: `200 OK`
   ```json
   {
@@ -1335,7 +1361,6 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
         "target_language": "vi",
         "ui_language": "en",
         "explanation_level": "expert",
-        "personalization_consent": true,
         "presentation_mode": "side_panel",
         "auto_quiz_enabled": false,
         "version": 5,
@@ -1490,7 +1515,40 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-### 9.5 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19, **implemented 2026-11-29**)
+### 9.5 GET `/api/v1/admin/system-feedback` (System Feedback Review — F-FDBK, **Live since 2026-12-19**)
+- **Description**: Review the free-form system feedback stream submitted from the portal account page (§3.10) — bug reports, suggestions, questions. Each item is enriched with the submitter's `user_email`; filterable by triage status and category. NOT the AI-rating stream (§9.4).
+- **Auth**: Required (Role `admin`)
+- **Query Params**: `page=1&page_size=50` (global pagination), `status` ∈ `open | read | resolved` (optional), `category` ∈ `bug | suggestion | question | other` (optional)
+- **Response**: `200 OK`
+  ```json
+  {
+    "data": {
+      "items": [
+        {
+          "id": "uuid",
+          "user_id": "uuid",
+          "user_email": "reader@example.com",
+          "category": "bug",
+          "message": "Chart Ngày về 0 mỗi sáng.",
+          "page_url": "https://portal/dashboard",
+          "status": "open",
+          "created_at": "2026-12-19T08:00:00Z",
+          "updated_at": "2026-12-19T08:00:00Z"
+        }
+      ],
+      "total": 1, "page": 1, "page_size": 50, "total_pages": 1
+    }
+  }
+  ```
+
+### 9.6 PATCH `/api/v1/admin/system-feedback/{feedback_id}` (System Feedback Triage — F-FDBK, **Live since 2026-12-19**)
+- **Description**: Move one submission through the triage lifecycle `open → read → resolved`. The status is never user-writable; users see it via §3.11.
+- **Auth**: Required (Role `admin`)
+- **Request Body**: `{"status": "read"}` (literal `open | read | resolved`)
+- **Response**: `200 OK` — the updated item (same shape as §9.5 rows)
+- **Error codes**: `404 NOT_FOUND` (unknown id), `422 VALIDATION_ERROR` (unknown status).
+
+### 9.7 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19, **implemented 2026-11-29**)
 - **Description**: Lets an administrator trigger the same password-reset email a user would receive from "forgot password", backing the admin portal's reset-password-link button. The link/token mechanics, TTL (30 minutes, ADR-021) and revocation semantics are identical to `POST /auth/forgot-password` (§2.7.3): the user sets the new password themselves via `POST /auth/reset-password`; admins never set or view passwords.
 - **Anti-abuse**: Response is neutral regardless of the target's existence/state (same anti-enumeration rule). Shares the per-email resend cap (3/hour) and logs the admin actor for audit. Rate-limited by the shared auth bucket plus the per-email cap.
 - **OAuth-only accounts (dual-auth completed 2026-12-11)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email informs the user that the account signs in via a social provider and directs them to set a first-time password in-app: open ReadHead, sign in with the social account, then Account settings → "Đặt mật khẩu" (dual-auth, `PATCH /users/me/password` §3.9 with no `current_password`). No reset token is issued against a nonexistent credential.
@@ -1503,7 +1561,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
 - **Error codes**: `403 FORBIDDEN_RESOURCE` (non-admin), `429 RATE_LIMIT_EXCEEDED`, `404 USER_NOT_FOUND` (only for a malformed/nonexistent ID parameter, not a registered-but-state-unknown account).
 
-### 9.6 GET `/api/v1/admin/audit-logs` (Admin Audit Trail - Live since BE-27)
+### 9.8 GET `/api/v1/admin/audit-logs` (Admin Audit Trail — Live since BE-27)
 - **Description**: Paginated view of administrative actions recorded in `admin_audit_logs` (schema §2.16): who changed which account, when, and what the outcome was. This read-only query surface is the minimum tooling to answer "who banned whom, when" — there is no frontend UI for it in the MVP; operators may query the table directly via `psql`.
 - **Auth**: Required (Role `admin`)
 - **Query Params**: `page=1&page_size=50&action=user_status_changed&target_user_id=uuid` (global pagination rules — see the header of this document)

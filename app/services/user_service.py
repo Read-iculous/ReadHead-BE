@@ -1,7 +1,7 @@
 """User profile, preferences and account data lifecycle."""
 
 import asyncio
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import func, select
 
@@ -154,20 +154,40 @@ async def update_settings(principal: Principal, data: UserSettingUpdateRequest) 
 
 
 async def get_usage(
-    principal: Principal, period: str, start: date | None, end: date | None
+    principal: Principal,
+    period: str,
+    start: date | None,
+    end: date | None,
+    hour_date: date | None = None,
+    tz_offset_minutes: int = 0,
 ) -> dict:
     """Return the owner's AI usage aggregates (BE-20).
 
     `day`/`week`/`month` → daily rows in the explicit/derived date window
-    (FE groups weeks and months itself). `hour` → hourly rows for the
-    rolling last 24 hours from `usage_hourly` (`start`/`end` ignored) —
-    each item's `date` is the ISO UTC hour (owner request 2026-12-16).
+    (FE groups weeks and months itself). `hour` → hourly rows from
+    `usage_hourly`; each item's `date` is the ISO UTC hour (owner request
+    2026-12-16). Two hour windows:
+      - `hour_date` given → the 24 UTC hour buckets covering the user's
+        LOCAL calendar day `hour_date` (tz_offset_minutes east of UTC,
+        F-MODEL-3 diag 2026-12-19: the old rolling-24h window silently
+        dropped yesterday-evening rows once the local clock crossed
+        midnight — the "Ngày" line chart went all-zero every morning);
+      - otherwise the legacy rolling last 24 hours (backward compat).
     """
     today = utcnow().date()
     if period == "hour":
-        lower = utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=23)
+        if hour_date is not None:
+            offset = timedelta(minutes=tz_offset_minutes)
+            lower = datetime.combine(hour_date, time.min) - offset
+        else:
+            lower = utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(hours=23)
         async with transaction() as db:
-            bucket = func.date_trunc("hour", UsageHourly.bucket_hour).label("hour")
+            # Compare NAIVE UTC (same pattern as quiz_service.stats): a raw
+            # timestamptz-vs-naive bound is interpreted in the PG SESSION
+            # timezone (this host runs UTC+7) — the window silently shifted
+            # and dropped rows (diag 2026-12-19, hour rows returned 1/7).
+            utc_hour = func.timezone("UTC", UsageHourly.bucket_hour)
+            bucket = func.date_trunc("hour", utc_hour).label("hour")
             rows = (
                 await db.execute(
                     select(
@@ -180,7 +200,8 @@ async def get_usage(
                     )
                     .where(
                         UsageHourly.user_id == principal.user_id,
-                        UsageHourly.bucket_hour >= lower,
+                        utc_hour >= lower,
+                        utc_hour < lower + timedelta(hours=24),
                     )
                     .group_by(bucket, UsageHourly.provider, UsageHourly.model)
                     .order_by(bucket, UsageHourly.provider, UsageHourly.model)

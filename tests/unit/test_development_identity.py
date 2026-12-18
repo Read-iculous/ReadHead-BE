@@ -183,7 +183,7 @@ async def test_dual_resolver_prefers_bearer_and_falls_back_to_user_id(monkeypatc
     uid_mock.assert_awaited_once()
 
 
-@pytest.mark.parametrize("enabled, expected_operations", [(True, 59), (False, 58)])
+@pytest.mark.parametrize("enabled, expected_operations", [(True, 62), (False, 61)])
 def test_startup_registers_dual_delivery_with_opt_in_profiles(enabled, expected_operations):
     """Build the actual app/OpenAPI in a fresh process without database I/O."""
     environment = dict(os.environ)

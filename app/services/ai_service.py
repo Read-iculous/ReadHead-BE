@@ -22,7 +22,6 @@ from app.core.ai.errors import provider_error
 from app.core.ai.factory import DEFAULT_MODELS, ProviderFactory
 from app.core.ai.grounding import attribution, build_messages
 from app.core.auth import Principal, revalidate_principal
-from app.core.config import get_settings
 from app.core.database import transaction
 from app.core.exceptions import AppException
 from app.core.security import utcnow
@@ -50,12 +49,15 @@ def paragraph_fingerprint(text: str) -> str:
 
 HEARTBEAT_FRAME = ": hb\n\n"
 HEARTBEAT_INTERVAL = 8
-STALL_LIMIT = 45
+# Stream bounds (see bounded_tokens): reasoning providers stall silently for
+# stretches that grow with the prompt, so `generate` scales the stall limit
+# with the input size between BASE and CAP (~1s per KB of prompt).
+STREAM_STALL_BASE = 45.0
+STREAM_STALL_CAP = 120.0
+STREAM_TOTAL_BASE = 180.0
+STREAM_TOTAL_CAP = 300.0
 # 5-minute per-(user, paragraph) dedup window for proactive suggestions (BE-23).
 PROACTIVE_DEDUP_TTL_SECONDS = 300
-# 24h insight-enrichment cap window and dismissal suppression (BE-24, ADR-018).
-INSIGHT_CAP_TTL_SECONDS = 86400
-INSIGHT_DISMISS_TTL_SECONDS = 86400
 
 
 @dataclass
@@ -386,7 +388,19 @@ async def generate(
     persisted = False
     size = 0
     upstream = prepared.provider.generate_stream(prepared.messages, prepared.model)
-    stream = bounded_tokens(upstream)
+    # Adaptive bounds (see bounded_tokens): silent reasoning stretches grow
+    # with the prompt, so scale the stall limit with the input size — ~1s
+    # extra per KB, capped at 120s stall / 300s total.
+    input_chars = sum(len(str(message.get("content") or "")) for message in prepared.messages)
+    stream = bounded_tokens(
+        upstream,
+        stall_limit=min(
+            STREAM_STALL_CAP, STREAM_STALL_BASE + input_chars / 1024
+        ),
+        total_limit=min(
+            STREAM_TOTAL_CAP, STREAM_TOTAL_BASE + input_chars / 2048
+        ),
+    )
     try:
         await redis.metric(prepared.provider_name)
         yield event(
@@ -527,12 +541,21 @@ async def complete_source(
     instruction: str,
     bypass: bool,
     max_tokens: int = 4096,
+    purpose: str = "chat",
+    provider_override: str | None = None,
+    model_override: str | None = None,
 ) -> str:
-    """Run non-streaming quiz/proactive generation through the same policy and key gateway."""
+    """Run non-streaming quiz/proactive generation through the same policy and key gateway.
+
+    `provider_override`/`model_override` mirror the chat turn resolution
+    (line ~116): an explicit pick wins; an omitted model falls back to the
+    account default when the provider matches, else the provider's built-in
+    default (`None` for custom → the caller must supply a model).
+    """
     async with transaction() as db:
         settings = await settings_for(db, principal.user_id)
         enforce(settings, url, text, bypass)
-        provider_name = settings.default_provider
+        provider_name = provider_override or settings.default_provider
         if provider_name is None:
             # default_provider was reset to NULL after its key was deleted (§4.3).
             raise AppException(
@@ -542,7 +565,20 @@ async def complete_source(
             )
         key, base_url = await active_credential(db, principal.user_id, provider_name)
         provider = ProviderFactory.create(provider_name, key, base_url)
-        model = settings.default_model
+        model = model_override or (
+            settings.default_model
+            if provider_name == settings.default_provider
+            else DEFAULT_MODELS[provider_name]
+        )
+        if not model:
+            # BE-33 parity with the turn path: a custom endpoint has no
+            # universal default — the caller must send an explicit model.
+            raise AppException(
+                422,
+                "VALIDATION_ERROR",
+                "Model is required for the custom provider",
+                "model",
+            )
         messages, _ = build_messages(
             "chat",
             text,
@@ -552,6 +588,7 @@ async def complete_source(
             settings.target_language,
             settings.explanation_level,
             settings.persona,
+            purpose,
         )
     await redis.metric(provider_name)
     try:
@@ -571,55 +608,14 @@ async def complete_source(
         messages.clear()
 
 
-async def dismiss_insight(principal: Principal, page_url: str) -> None:
-    """Cache a 24h insight suppression for the page's domain (BE-24, ADR-018)."""
-    from app.services.insight_service import domain_of
-
-    await redis.insight_mark_dismissed(
-        str(principal.user_id), domain_of(page_url), INSIGHT_DISMISS_TTL_SECONDS
-    )
-
-
-async def _insight_enrichment(
-    principal: Principal, consent: bool, page_url: str
-) -> tuple[dict | None, tuple[str, str] | None]:
-    """Aggregate the current domain and build the optional insight field.
-
-    Consent (re-read under the user row lock by the caller), the 24h dismissal
-    cache and the daily per-domain cap all gate this field. Redis degraded
-    mode skips the cap and dismissal checks. Returns the field and the cap
-    key coordinates; the caller increments the cap only after the upstream
-    hint completes, so failed suggestions never consume cap quota.
-    """
-    if not consent:
-        return None, None
-    from app.services.insight_service import domain_of, domain_signal
-
-    uid = str(principal.user_id)
-    domain = domain_of(page_url)
-    if await redis.insight_dismissed(uid, domain):
-        return None, None
-    cap = await redis.insight_cap_count(uid, domain)
-    settings = get_settings()
-    if cap is not None and cap >= settings.insight_daily_cap_per_domain:
-        return None, None
-    signal = await domain_signal(principal, domain)
-    if signal not in {"medium", "high"}:
-        return None, None
-    return dict(domain_difficulty=signal, suggested_action="quiz"), (uid, domain)
-
-
 async def proactive(principal: Principal, data: ProactiveSuggestRequest) -> dict:
     """Respect opt-out and sensitivity; suggestions never execute the suggested action."""
     async with transaction() as db:
-        # ADR-017: consent is re-read under the user row lock at the point
-        # of use, so a concurrent settings flip is never observed stale.
         await lock_user(db, principal.user_id)
         settings = await settings_for(db, principal.user_id)
         threshold = {"low": 45, "medium": 25, "high": 15}[
             settings.proactive_sensitivity
         ]
-        consent = settings.personalization_consent
         if (
             not settings.proactive_assistance_enabled
             or data.dwell_time_seconds < threshold
@@ -630,47 +626,47 @@ async def proactive(principal: Principal, data: ProactiveSuggestRequest) -> dict
     # 5 minutes; degraded Redis silently skips both the check and the write.
     if await redis.proactive_seen(str(principal.user_id), paragraph_hash):
         return {"data": {"has_suggestion": False}}
-    # Cap and dismissal checks run before any provider dispatch so an exhausted
-    # or dismissed domain never spends upstream quota on enrichment it would drop.
-    enrichment, cap_key = await _insight_enrichment(principal, consent, data.page_url)
     hint = await complete_source(
         principal,
         data.page_url,
         data.paragraph_text,
         "Return one short optional hint (at most two sentences) about the hardest concept. Do not perform any action.",
         data.bypass_protection,
+        provider_override=data.provider,
+        model_override=data.model,
     )
     await redis.proactive_mark(
         str(principal.user_id), paragraph_hash, PROACTIVE_DEDUP_TTL_SECONDS
     )
-    if enrichment is not None and cap_key is not None:
-        # The suggestion completed; only now does it consume cap quota.
-        uid, domain = cap_key
-        await redis.insight_cap_increment(uid, domain, INSIGHT_CAP_TTL_SECONDS)
-    payload = dict(
+    return dict(
         has_suggestion=True,
         suggestion_type="key_concept",
         hint=hint[:1000],
         suggested_action="explain",
     )
-    if enrichment is not None:
-        payload["insight"] = enrichment
-    return {"data": payload}
 
 
 async def bounded_tokens(
     upstream: AsyncGenerator[str, None],
+    stall_limit: float = 45.0,
+    total_limit: float = 180.0,
 ) -> AsyncGenerator[tuple[str, str], None]:
     """Bound total generation duration and stalled token reads on Python 3.10+.
 
     While the provider is silent, yield ``("hb", None)`` markers every 8 seconds
     so the SSE response emits a heartbeat comment and load balancers keep the
-    connection open (deployment.md §6). A provider stall beyond 45 seconds or a
-    total duration beyond 180 seconds still raises ``TimeoutError``. The token
-    read is never cancelled by a heartbeat: only beats are, so a resumed read
-    keeps the same upstream iterator alive.
+    connection open (deployment.md §6). A provider stall beyond ``stall_limit``
+    seconds or a total duration beyond ``total_limit`` seconds still raises
+    ``TimeoutError``. The token read is never cancelled by a heartbeat: only
+    beats are, so a resumed read keeps the same upstream iterator alive.
+
+    The limits are caller-adaptive: reasoning providers (GLM-5.3-Flash via
+    FPT) think silently for stretches that grow with the prompt — a 60KB
+    page legitimately stalls far longer than 45s mid-thought (measured
+    2026-12-18: 9KB → 32s silent stretches; larger pages tripped the fixed
+    limit and surfaced UPSTREAM_AI_TIMEOUT to the reader).
     """
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + total_limit
     stalled = 0.0
     reader: asyncio.Future | None = None
 
@@ -706,7 +702,7 @@ async def bounded_tokens(
                     await beat
             if beat.done() and not reader.done():
                 stalled += HEARTBEAT_INTERVAL
-                if stalled >= STALL_LIMIT:
+                if stalled >= stall_limit:
                     await abandon()
                     raise TimeoutError()
                 yield "hb", ""

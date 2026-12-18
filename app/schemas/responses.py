@@ -1,6 +1,6 @@
 ﻿"""Explicit public response schemas; secret ORM fields cannot escape these boundaries."""
 
-from datetime import date, datetime
+from datetime import datetime
 from typing import Generic, Literal, TypeVar
 from uuid import UUID
 
@@ -103,7 +103,6 @@ class UserSettingResponse(PublicModel):
     proactive_sensitivity: str
     data_protection_mode: bool
     privacy_mode_enabled: bool
-    personalization_consent: bool
     # BE-35: audience persona + per-feature assist toggles.
     persona: str
     dwell_tracking_enabled: bool
@@ -111,6 +110,11 @@ class UserSettingResponse(PublicModel):
     # BE-36: Spec v2 chat-surface presentation + auto-quiz opt-in.
     presentation_mode: str
     auto_quiz_enabled: bool
+    # Per-feature assist toggle: FE-13 quiz completion prompt opt-out.
+    quiz_prompt_enabled: bool
+    # BE-38: pretext Reader overlay (on-demand page re-render).
+    rerender_enabled: bool
+    rerender_config: dict
     blacklisted_domains: list[str]
     version: int
     updated_at: datetime

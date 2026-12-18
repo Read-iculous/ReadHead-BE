@@ -16,10 +16,6 @@ class ReadingHistoryCreate(PageSource):
     cached_summary: PostgresText | None = Field(None, max_length=100000)
 
 
-class ProactiveDismissRequest(PageSource):
-    """Dismiss insight-type suggestions for the page's domain for 24h."""
-
-
 class HighlightPatchRequest(RequestModel):
     """Editable highlight fields; at least one must be supplied (§7.9a)."""
 

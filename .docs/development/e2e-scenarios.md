@@ -1,4 +1,4 @@
-# E2E Scenario Checklist — Full System (Manual)
+﻿# E2E Scenario Checklist — Full System (Manual)
 
 > **Status**: Working checklist for manual end-to-end verification of every documented
 > behavior in `.docs/api/endpoints.md` + `.docs/api/error-codes.md` against a live server.
@@ -173,13 +173,11 @@ never receives raw pointer events — only the aggregated signals above.
 | USR-05 | Email change wrong password | PATCH with wrong `current_password` | `401 INVALID_CREDENTIALS`; email unchanged | ✅ |
 | USR-06 | Email change duplicate | PATCH to an existing email | `409 EMAIL_ALREADY_EXISTS` | ✅ `1d6ac289` |
 | USR-07 | Delete account | `DELETE $B/users/me` `{"confirmation":"DELETE_ACCOUNT","password":"$PASS"}` (disposable account!) | `204`; login → `401`; user data cascaded away (DB check); Redis quizzes removed | ✅ `93fcc458` |
-| USR-08 | Onboarding defaults | fresh account: `GET $B/users/me/settings` | `default_provider:"gemini"` + `default_model:"gemini-3.5-flash-lite"` (column default since migration 0016; the 2026-12-09 run `858f1e63` predates it and saw `gemini-1.5-flash`), `data_protection_mode:true`, `privacy_mode_enabled:false`, `personalization_consent:false`, `version:1` | ✅ `858f1e63` |
 | USR-09 | Settings read | `GET $B/users/me/settings` | `200`; full settings shape per §3.3 | ✅ |
 | USR-10 | Settings happy update | `PATCH` `{"version":<current>,"ui_language":"en"}` | `200`; `version` incremented | ✅ `d2d58439` |
 | USR-11 | Settings stale version (BE-32) | PATCH with `version` far in future | `409 SETTINGS_VERSION_CONFLICT` + `client_version` + `server_record` (server row) | ✅ `40696d8f` |
 | USR-12 | Settings unsupported language | PATCH `{"ui_language":"xx"}` | `400 UNSUPPORTED_LANGUAGE` `field="ui_language"` (ui_language accepts only `vi`/`en`; target_language accepts the 8 translation languages) | ✅ `17ebfcb9` |
 | USR-13 | Privacy mode toggle | PATCH `{"privacy_mode_enabled":true}` then read | `200`; persisted; sync-carried (FR-CFG-06) | ✅ `56334556` |
-| USR-14 | Personalization consent gate | PATCH `{"personalization_consent":false}`; then AI-18 proactive | proactive returns `has_suggestion:false` without LLM call (ADR-017) | ✅ `cc70d359` |
 | USR-15 | Provider/model pair valid | PATCH `{"default_provider":"gemini","default_model":"gemini-3.5-flash-lite"}` (after PR #45 whitelist) | `200`; pair stored and used by streams | ✅ `1e225639` |
 | USR-16 | Provider/model pair invalid (BE-32) | PATCH `{"default_provider":"openai","default_model":"bogus-model"}` | `400 INVALID_PROVIDER_MODEL_PAIR` `field="default_model"`; version NOT incremented (no write) | ✅ `1261cf8b` |
 | USR-17 | Provider switch resets model | PATCH only `{"default_provider":"gemini"}` | `200`; model auto-reset to provider default | ✅ `60b2f92b` |
@@ -232,7 +230,6 @@ never receives raw pointer events — only the aggregated signals above.
 | AI-18 | Proactive suggest (happy) | real key, dwell 25s | `200`; `has_suggestion:true`, `suggestion_type:"key_concept"` + hint text | ✅ `823fbc4b` |
 | AI-19 | Proactive dwell bound | `dwell_time_seconds:3601` | `422 VALIDATION_ERROR` `field="dwell_time_seconds"`, no LLM dispatch | ✅ `e93518bf` |
 | AI-20 | Proactive dedup TTL (BE-23) | repeat same paragraph within 300 s | immediate `has_suggestion:false`, no LLM call | ✅ `65d2fa8d` |
-| AI-21 | Proactive insight cap + dismissal (BE-24) | `POST /ai/proactive/dismiss` `{page_url}` | `204`; insight suppressed 24h (dedup already consumed the insight for this paragraph) | ✅ `61414c6b` (dismiss path; cap-exhaustion deferred) |
 | AI-22 | Proactive privacy-blocked domain | blacklisted domain in page_url | `400 DOMAIN_BLOCKED_BY_PRIVACY` | ✅ `a89872c0` |
 | AI-23 | check-sensitive happy | `POST $B/ai/check-sensitive` `{"text":"My email is a@b.com"}` | `200`; `is_sensitive:true`, detected_types, redacted_preview ≤500, `blocked_by_policy` | ✅ `1254dfe5` |
 | AI-24 | check-sensitive clean text | innocuous text | `is_sensitive:false`, empty types | ✅ `f616af2b` |

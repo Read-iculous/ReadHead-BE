@@ -1,6 +1,7 @@
 """Gemini asynchronous HTTP adapter; only fixed provider hosts are contacted."""
 
 import json
+import logging
 import re
 from collections.abc import AsyncGenerator
 
@@ -11,6 +12,8 @@ from app.core.ai.cleanup import shielded_context
 from app.core.ai.errors import provider_error
 from app.core.ai.formatter import HistoryFormatter
 from app.core.exceptions import AppException
+
+logger = logging.getLogger(__name__)
 
 
 class GeminiProvider(BaseAIProvider):
@@ -75,6 +78,41 @@ class GeminiProvider(BaseAIProvider):
                             continue
                         event = json.loads(line[5:])
                         if "error" in event:
+                            # Mid-stream failure frame (HTTP already 200):
+                            # log the upstream detail server-side (bounded,
+                            # the frame carries no credentials) and map the
+                            # common statuses onto the shared error registry
+                            # instead of swallowing them into a bare 502.
+                            failure = event["error"]
+                            detail = failure if isinstance(failure, dict) else {}
+                            logger.warning(
+                                "Gemini SSE error frame: code=%s status=%s message=%s",
+                                detail.get("code"),
+                                detail.get("status"),
+                                str(detail.get("message", ""))[:300],
+                            )
+                            if detail.get("code") == 429 or detail.get("status") == "RESOURCE_EXHAUSTED":
+                                raise AppException(
+                                    502,
+                                    "UPSTREAM_QUOTA_EXCEEDED",
+                                    "Provider quota or rate limit exceeded; check your provider account",
+                                )
+                            if detail.get("code") in {401, 403}:
+                                raise AppException(
+                                    403,
+                                    "UPSTREAM_KEY_INVALID",
+                                    "Provider rejected the configured API key",
+                                )
+                            if detail.get("code") == 503 or detail.get("status") == "UNAVAILABLE":
+                                # Provider-side overload/outage: re-prompting
+                                # cannot fix it, so this must NOT share the
+                                # retryable UPSTREAM_AI_ERROR code (the quiz
+                                # corrective retry would double the wait).
+                                raise AppException(
+                                    503,
+                                    "UPSTREAM_UNAVAILABLE",
+                                    "Provider is temporarily overloaded; try again in a moment",
+                                )
                             raise AppException(
                                 502, "UPSTREAM_AI_ERROR", "Gemini generation failed"
                             )

@@ -18,7 +18,6 @@ from app.schemas.quiz import GeneratedQuiz, QuizGenerateRequest, QuizSubmitReque
 from app.services.ai_service import complete_source
 from app.services.common import lock_user, parse_utc_range, settings_for
 
-
 INSTRUCTION = 'Return ONLY JSON: {"questions":[{"question_id":1,"question_text":"...","options":["...","...","...","..."],"correct_option":0,"explanation":"...source evidence..."}]}. Generate 3 to 5 questions with unique IDs 1..5, exactly 4 options, zero-based correct_option. Use only the page; no invented facts. Escape every double quote inside string values. Keep each explanation under 300 characters. Output one JSON object and nothing else - no markdown fences, no prose.'
 
 # One corrective retry: reasoning models (GLM-5.3 via OpenAI-compatible
@@ -96,6 +95,9 @@ async def generate(principal: Principal, data: QuizGenerateRequest) -> dict:
                 prompt,
                 data.bypass_protection,
                 max_tokens=8192,
+                purpose="quiz",
+                provider_override=data.provider,
+                model_override=data.model,
             )
             questions = parse_generated_quiz(raw)
             break
@@ -324,16 +326,31 @@ async def history(
     )
 
 
-async def stats(principal: Principal, start, end, bucket: str = "day") -> dict:
+async def stats(
+    principal: Principal,
+    start,
+    end,
+    bucket: str = "day",
+    hour_date=None,
+    tz_offset_minutes: int = 0,
+) -> dict:
     """Submitted-only aggregates for the dashboard chart.
 
     `bucket=day` (default) → per calendar day in the `from`/`to` window.
-    `bucket=hour` → per UTC hour over the rolling last 24 hours (`start`
-    and `end` are ignored); each item's `date` is the ISO UTC hour.
+    `bucket=hour` → per UTC hour; each item's `date` is the ISO UTC hour.
+    Hour window: with `hour_date` set, the 24 UTC buckets covering that
+    LOCAL calendar day shifted by `tz_offset_minutes` (F-MODEL-3, diag
+    2026-12-19 — the rolling-24h window dropped yesterday-evening rows
+    after local midnight, emptying the "Ngày" line chart); otherwise the
+    legacy rolling last 24 hours.
     """
     now = utcnow()
     if bucket == "hour":
-        lower = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=23)
+        if hour_date is not None:
+            offset = timedelta(minutes=tz_offset_minutes)
+            lower = datetime.combine(hour_date, time.min) - offset
+        else:
+            lower = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=23)
         upper = lower + timedelta(hours=24)
     else:
         start, end = parse_utc_range(start, end)

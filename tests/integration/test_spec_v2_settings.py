@@ -24,6 +24,8 @@ async def test_settings_defaults_include_spec_v2_fields(
     data = await current_settings(system, account)
     assert data["presentation_mode"] == "bubble"
     assert data["auto_quiz_enabled"] is False
+    # FE-13 quiz completion prompt opt-out: default ON (keep the prompt).
+    assert data["quiz_prompt_enabled"] is True
 
 
 @pytest.mark.asyncio
@@ -54,6 +56,25 @@ async def test_auto_quiz_toggle_persists(system, wire) -> None:
     assert patched.status_code == 200
     data = patched.json()["data"]
     assert data["auto_quiz_enabled"] is True
+    assert data["version"] == current["version"] + 1
+
+
+@pytest.mark.asyncio
+async def test_quiz_prompt_toggle_persists_and_is_independent(system, wire) -> None:
+    """The FE-13 opt-out persists and stays independent of the proactive
+    master toggle — turning the prompt off never touches other assists."""
+    account = await system.account()
+    current = await current_settings(system, account)
+    patched = await system.http.patch(
+        "/api/v1/users/me/settings",
+        headers=account["headers"],
+        json=dict(version=current["version"], quiz_prompt_enabled=False),
+    )
+    assert patched.status_code == 200
+    data = patched.json()["data"]
+    assert data["quiz_prompt_enabled"] is False
+    assert data["proactive_assistance_enabled"] is True
+    assert data["auto_quiz_enabled"] is False
     assert data["version"] == current["version"] + 1
 
 
@@ -155,6 +176,7 @@ async def test_spec_v2_fields_travel_through_sync(system, wire) -> None:
     settings_payload = pulled.json()["data"].get("updated_settings") or {}
     assert settings_payload.get("presentation_mode") == "side_panel"
     assert settings_payload.get("auto_quiz_enabled") is True
+    assert settings_payload.get("quiz_prompt_enabled") is True
 
     pushed = await system.http.post(
         "/api/v1/sync/push",
@@ -169,6 +191,7 @@ async def test_spec_v2_fields_travel_through_sync(system, wire) -> None:
                     payload={
                         "presentation_mode": "bubble",
                         "auto_quiz_enabled": False,
+                        "quiz_prompt_enabled": False,
                     },
                 )
             ]
@@ -178,6 +201,7 @@ async def test_spec_v2_fields_travel_through_sync(system, wire) -> None:
     record = pushed.json()["data"]["mutations"][0]["record"]
     assert record["presentation_mode"] == "bubble"
     assert record["auto_quiz_enabled"] is False
+    assert record["quiz_prompt_enabled"] is False
 
 
 @pytest.mark.asyncio

@@ -75,11 +75,19 @@ class SensitiveCheckRequest(RequestModel):
 
 
 class ProactiveSuggestRequest(PageSource):
-    """Evaluate a reading slowdown without executing suggested actions."""
+    """Evaluate a reading slowdown without executing suggested actions.
+
+    `provider`/`model` are OPTIONAL overrides mirroring the quiz/chat
+    per-request contract (F-MODEL-2): the content script forwards the
+    persisted Side Panel ModelSelector pick so the dwell hint follows the
+    model the user chose; absent fields keep the account default.
+    """
 
     paragraph_text: str = Field(min_length=1, max_length=20000)
     dwell_time_seconds: int = Field(ge=0, le=3600)
     bypass_protection: bool = False
+    provider: Provider | None = None
+    model: PostgresText | None = Field(None, min_length=1, max_length=200)
 
 
 class BindRequest(PageSource):

@@ -63,3 +63,59 @@ def test_parse_rejects_wrong_option_count() -> None:
 def test_parse_rejects_truncated_json() -> None:
     with pytest.raises(ValidationError):
         parse_generated_quiz(VALID[: len(VALID) // 2])
+
+
+def test_generate_request_model_override_fields() -> None:
+    """F-MODEL-2: optional provider/model overrides on QuizGenerateRequest.
+
+    Absent fields keep the account default (content-script triggers);
+    present fields must pass the Provider Literal and text bounds.
+    """
+    from app.schemas.quiz import QuizGenerateRequest
+
+    base = dict(
+        page_url="https://a.test/x",
+        page_text="word " * 25,
+    )
+    # Omitted overrides stay None ? account default path.
+    plain = QuizGenerateRequest(**base)
+    assert plain.provider is None and plain.model is None
+
+    # Explicit pick rides along (Side Panel ModelSelector selection).
+    picked = QuizGenerateRequest(**base, provider="gemini", model="gemini-3.5-flash")
+    assert picked.provider == "gemini"
+    assert picked.model == "gemini-3.5-flash"
+
+    # Unknown provider ? 422 VALIDATION_ERROR with the offending field.
+    with pytest.raises(ValidationError) as err:
+        QuizGenerateRequest(**base, provider="mystery")
+    assert "provider" in str(err.value)
+
+    # Blank model string rejected (min_length=1).
+    with pytest.raises(ValidationError):
+        QuizGenerateRequest(**base, provider="gemini", model="")
+
+
+def test_proactive_request_model_override_fields() -> None:
+    """F-MODEL-2: optional provider/model overrides on ProactiveSuggestRequest
+    (same contract as the quiz request — absent keeps the account default)."""
+    from app.schemas.ai import ProactiveSuggestRequest
+
+    base = dict(
+        page_url="https://a.test/x",
+        paragraph_text="đoạn văn đủ dài để vượt qua min_length",
+        dwell_time_seconds=30,
+    )
+    plain = ProactiveSuggestRequest(**base)
+    assert plain.provider is None and plain.model is None
+
+    picked = ProactiveSuggestRequest(**base, provider="gemini", model="gemini-3.5-flash")
+    assert picked.provider == "gemini"
+    assert picked.model == "gemini-3.5-flash"
+
+    with pytest.raises(ValidationError) as err:
+        ProactiveSuggestRequest(**base, provider="mystery")
+    assert "provider" in str(err.value)
+
+    with pytest.raises(ValidationError):
+        ProactiveSuggestRequest(**base, provider="gemini", model="")

@@ -97,6 +97,69 @@ async def test_gemini_keeps_text_on_terminal_frame_but_relays_later_text(monkeyp
     assert provider.finish_reason == "stop"
 
 
+@pytest.mark.asyncio
+async def test_gemini_midstream_503_frame_maps_to_unavailable_not_retryable(monkeypatch):
+    """Provider overload (Gemini 'high demand', 2026-12-18): the mid-stream
+    503 frame must map to 503 UPSTREAM_UNAVAILABLE — deliberately NOT the
+    retryable UPSTREAM_AI_ERROR, whose corrective retry doubled the wait."""
+    from app.core.ai import gemini_adapter
+    from app.core.exceptions import AppException
+
+    original = httpx.AsyncClient
+    body = (
+        'data: {"error":{"code":503,"status":"UNAVAILABLE",'
+        '"message":"This model is currently experiencing high demand."}}\n\n'
+    )
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, request=request, content=body)
+    )
+    monkeypatch.setattr(
+        gemini_adapter.httpx,
+        "AsyncClient",
+        lambda **kwargs: original(transport=transport, **kwargs),
+    )
+    provider = gemini_adapter.GeminiProvider("test-key")
+    with pytest.raises(AppException) as failure:
+        _ = [
+            part
+            async for part in provider.generate_stream(
+                [{"role": "user", "content": "Explain this."}], "test-model"
+            )
+        ]
+    assert failure.value.status == 503
+    assert failure.value.code == "UPSTREAM_UNAVAILABLE"
+    assert "overloaded" in failure.value.detail
+
+
+@pytest.mark.asyncio
+async def test_gemini_midstream_auth_frame_maps_to_key_invalid(monkeypatch):
+    """A mid-stream 401 frame must map to 403 UPSTREAM_KEY_INVALID (fast-fail,
+    route to key management) instead of the generic 502."""
+    from app.core.ai import gemini_adapter
+    from app.core.exceptions import AppException
+
+    original = httpx.AsyncClient
+    body = 'data: {"error":{"code":401,"status":"UNAUTHENTICATED","message":"bad key"}}\n\n'
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, request=request, content=body)
+    )
+    monkeypatch.setattr(
+        gemini_adapter.httpx,
+        "AsyncClient",
+        lambda **kwargs: original(transport=transport, **kwargs),
+    )
+    provider = gemini_adapter.GeminiProvider("test-key")
+    with pytest.raises(AppException) as failure:
+        _ = [
+            part
+            async for part in provider.generate_stream(
+                [{"role": "user", "content": "Explain this."}], "test-model"
+            )
+        ]
+    assert failure.value.status == 403
+    assert failure.value.code == "UPSTREAM_KEY_INVALID"
+
+
 def test_google_invalid_key_400_maps_to_key_validation_failed():
     """Real-E2E discovery: Google signals a bad credential with 400 'API key
     not valid' (not 401) — the validate probe must return

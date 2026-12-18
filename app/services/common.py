@@ -34,12 +34,14 @@ SETTINGS_FIELDS = (
     "proactive_sensitivity",
     "data_protection_mode",
     "privacy_mode_enabled",
-    "personalization_consent",
     "persona",
     "dwell_tracking_enabled",
     "gaze_assist_enabled",
     "presentation_mode",
     "auto_quiz_enabled",
+    "quiz_prompt_enabled",
+    "rerender_enabled",
+    "rerender_config",
     "blacklisted_domains",
     "version",
     "updated_at",
@@ -174,6 +176,13 @@ def settings_values(row: UserSetting, values: dict) -> dict:
         values["accessibility_profile"] = {
             **row.accessibility_profile,
             **values["accessibility_profile"],
+        }
+    if "rerender_config" in values:
+        # BE-38: partial merge like accessibility_profile — a config PATCH
+        # carries only the knobs the Settings UI changed.
+        values["rerender_config"] = {
+            **row.rerender_config,
+            **values["rerender_config"],
         }
     return values
 

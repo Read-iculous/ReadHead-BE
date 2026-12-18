@@ -45,7 +45,6 @@ class Settings(BaseSettings):
     insight_assist_rate_threshold: float = Field(2.0, ge=0.0)
     insight_min_quizzes: int = Field(2, ge=0)
     insight_min_turns: int = Field(3, ge=0)
-    insight_daily_cap_per_domain: int = Field(2, ge=0)
     insight_top_domains: int = Field(5, ge=1)
     insight_recent_limit: int = Field(10, ge=1)
     insight_proactive_range_days: int = Field(90, ge=1)
