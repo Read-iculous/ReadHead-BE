@@ -33,6 +33,24 @@ class AccessibilityProfileSchema(RequestModel):
     high_contrast: bool = False
 
 
+class RerenderConfigSchema(RequestModel):
+    """BE-38: full @chenglou/pretext parameter surface for the Reader overlay.
+
+    Exposed verbatim (owner decision 18/12) — not mapped onto the legacy
+    `accessibility_profile` fields. Bounds mirror the Settings UI controls;
+    `whiteSpace` stays pinned to `'normal'` in the overlay (web paragraphs).
+    """
+
+    font_family: Literal["OpenDyslexic", "system_sans", "system_serif"] = "OpenDyslexic"
+    font_size: int = Field(16, ge=12, le=28)
+    letter_spacing: float = Field(0.0, ge=-0.5, le=4)
+    line_height: float = Field(1.5, ge=1, le=3)
+    bionic: bool = True
+    bionic_ratio: float = Field(0.4, ge=0.1, le=0.6)
+    column_width: int = Field(640, ge=320, le=800)
+    word_break: Literal["normal", "keep-all"] = "normal"
+
+
 class UserSettingUpdateRequest(RequestModel):
     """Partial settings mutation requiring the client's base version."""
 
@@ -48,7 +66,6 @@ class UserSettingUpdateRequest(RequestModel):
     proactive_sensitivity: Literal["low", "medium", "high"] | None = None
     data_protection_mode: bool | None = None
     privacy_mode_enabled: bool | None = None
-    personalization_consent: bool | None = None
     # BE-35: audience persona + per-feature assist toggles.
     persona: Literal[
         "general", "student", "researcher", "accessibility", "language_learner"
@@ -58,6 +75,9 @@ class UserSettingUpdateRequest(RequestModel):
     # BE-36: Spec v2 chat-surface presentation + auto-quiz opt-in.
     presentation_mode: Literal["bubble", "side_panel"] | None = None
     auto_quiz_enabled: bool | None = None
+    # BE-38: pretext Reader overlay (on-demand page re-render).
+    rerender_enabled: bool | None = None
+    rerender_config: RerenderConfigSchema | None = None
     blacklisted_domains: list[PostgresText] | None = Field(None, max_length=100)
 
     @model_validator(mode="after")

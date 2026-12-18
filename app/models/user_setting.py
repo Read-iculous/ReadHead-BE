@@ -16,6 +16,21 @@ ACCESSIBILITY = dict(
     high_contrast=False,
 )
 
+# BE-38: pretext Reader overlay — on-demand page re-render (owner decision
+# 18/12: the full @chenglou/pretext parameter surface is exposed verbatim,
+# NOT mapped onto the legacy `accessibility_profile` fields). The overlay
+# only paints when the user presses the on-page Re-render button.
+RERENDER_CONFIG = dict(
+    font_family="OpenDyslexic",  # "OpenDyslexic" | "system_sans" | "system_serif"
+    font_size=16,  # px, 12..28
+    letter_spacing=0.0,  # CSS px, -0.5..4
+    line_height=1.5,  # multiplier, design-system presets 1.5/1.75/2.0
+    bionic=True,  # bold-prefix bionic reading (rich-inline path)
+    bionic_ratio=0.4,  # bold prefix ratio, 0.1..0.6
+    column_width=640,  # px, 320..800 — pretext `maxWidth`
+    word_break="normal",  # "normal" | "keep-all"
+)
+
 
 class UserSetting(Identity, Updated, Base):
     """One settings record per user."""
@@ -69,9 +84,6 @@ class UserSetting(Identity, Updated, Base):
     privacy_mode_enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false")
     )
-    personalization_consent: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false")
-    )
     # BE-35: audience persona steering the AI prompt composition.
     persona: Mapped[str] = mapped_column(
         String(20), default="general", server_default="general"
@@ -90,6 +102,19 @@ class UserSetting(Identity, Updated, Base):
     # BE-36: automatic quiz generation during reading (opt-in by design).
     auto_quiz_enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false")
+    )
+    # BE-38: pretext Reader overlay (on-demand, per-page activation).
+    rerender_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    rerender_config: Mapped[dict] = mapped_column(
+        JSONB,
+        default=lambda: dict(RERENDER_CONFIG),
+        server_default=text(
+            '\'{"font_family": "OpenDyslexic", "font_size": 16, "letter_spacing": 0.0, '
+            '"line_height": 1.5, "bionic": true, "bionic_ratio": 0.4, '
+            '"column_width": 640, "word_break": "normal"}\'::jsonb'
+        ),
     )
     blacklisted_domains: Mapped[list] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")

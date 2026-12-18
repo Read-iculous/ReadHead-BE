@@ -103,7 +103,6 @@ class UserSettingResponse(PublicModel):
     proactive_sensitivity: str
     data_protection_mode: bool
     privacy_mode_enabled: bool
-    personalization_consent: bool
     # BE-35: audience persona + per-feature assist toggles.
     persona: str
     dwell_tracking_enabled: bool
@@ -111,6 +110,9 @@ class UserSettingResponse(PublicModel):
     # BE-36: Spec v2 chat-surface presentation + auto-quiz opt-in.
     presentation_mode: str
     auto_quiz_enabled: bool
+    # BE-38: pretext Reader overlay (on-demand page re-render).
+    rerender_enabled: bool
+    rerender_config: dict
     blacklisted_domains: list[str]
     version: int
     updated_at: datetime

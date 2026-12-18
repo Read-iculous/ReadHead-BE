@@ -96,6 +96,7 @@ async def generate(principal: Principal, data: QuizGenerateRequest) -> dict:
                 prompt,
                 data.bypass_protection,
                 max_tokens=8192,
+                purpose="quiz",
             )
             questions = parse_generated_quiz(raw)
             break

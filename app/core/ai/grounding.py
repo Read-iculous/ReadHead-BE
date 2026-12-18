@@ -10,12 +10,46 @@ TRANSLATE_INSTRUCTION = """ When translating, translate the text AND, after the 
 
 # BE-35: persona-specific guidance appended to the system prompt. The five
 # audiences mirror user-validation-plan.md §2; `general` stays implicit.
+# Persona = a profile of reader assumptions, NOT a fixed register: each
+# fragment carries conditional rules so a casual question to a researcher
+# still gets a direct, brief answer (audience-adaptation research; persona
+# as if-then role engineering rather than an identity label).
 PERSONA_INSTRUCTIONS: dict[str, str] = {
-    "student": """ Audience: student. Explain step by step, define technical terms in plain words on first use, and prefer concrete everyday examples before formalisms.""",
-    "researcher": """ Audience: researcher. Use precise academic register, keep established terminology in its original form, surface methodology and limitations, and prefer depth over simplification.""",
-    "accessibility": """ Audience: reader needing accessibility support. Use short sentences, simple common words, one idea per sentence, and highlight structure with explicit enumeration. Never sacrifice accuracy for simplicity.""",
-    "language_learner": """ Audience: language learner. Use natural but common phrasing, briefly gloss difficult words inline, and keep sentence structures simple in the requested language.""",
+    "student": """ Audience: student. Assume basic prior knowledge: define technical terms in plain words on first use and prefer concrete everyday examples. Match the reply to the question: a simple factual lookup gets a direct brief answer; a conceptual or problem-solving question gets a step-by-step explanation that invites follow-up questions instead of dumping everything at once.""",
+    "researcher": """ Audience: researcher. Assume familiarity with domain terminology; keep established terms in their original form and surface methodology and limitations. Always separate what the source states from inference or external knowledge. Match the reply to the question: a casual or simple question gets a direct, brief answer without academic padding; an analytical question gets full academic depth.""",
+    "accessibility": """ Audience: reader needing accessibility support. Always use short sentences, common everyday words, one idea per sentence, and explicit enumeration or lists - these clarity rules are mandatory for every question, not a depth setting. Never sacrifice accuracy or omit facts and numbers for simplicity.""",
+    "language_learner": """ Audience: language learner. Gloss difficult or foreign words inline, in the exact context they appear (not dictionary definitions); if a word means something different in another context, say so. Rephrase complex ideas with common vocabulary. Match the reply to the question: a quick vocabulary question needs only the gloss and one example sentence; a broader question may add background.""",
 }
+
+
+# Explanation depth as explicit default-depth rules instead of a bare label
+# (LLM-assigned difficulty labels do not predict real difficulty; depth must
+# come from concrete instructions). The bare label stays as the prefix so the
+# level remains greppable in composed prompts.
+LEVEL_INSTRUCTIONS: dict[str, str] = {
+    "simple": """ Explanation depth: simple. Default to short answers: keep sentences short, define every technical term the moment it appears, present one idea at a time, and skip background, mechanisms and history unless the question asks for them.""",
+    "standard": """ Explanation depth: standard. Balance brevity and completeness: keep technical terms with a short gloss on first use, cover the core points of the question, and add mechanism or context only when it helps understanding.""",
+    "expert": """ Explanation depth: expert. Use domain terminology freely, explain mechanisms and causes, and include limitations, edge cases and wider context. Skip beginner-level definitions.""",
+}
+DEFAULT_LEVEL = "standard"
+
+
+# Purpose guides: the same persona/level compose differently for interactive
+# chat versus quiz generation (quiz previously used a generic JSON-only
+# prompt and ignored the audience entirely).
+PURPOSE_CHAT = """ Purpose: interactive reading chat. Answer exactly what was asked; if the reader seems confused or drifts off topic, gently guide them back to what they need. Cite [p-N] when the answer comes from the page."""
+
+PURPOSE_QUIZ = """ Purpose: multiple-choice quiz generation. Mix cognitive levels: roughly two recall/understanding questions and one or two application questions; do not label questions with difficulty words. Anchor each question on a specific source paragraph [p-N]. Distractors must be realistic common misconceptions drawn from the page, never nonsense options. Explanations must cite the source evidence. Never invent facts outside the page."""
+
+
+def level_instruction(level: str | None) -> str:
+    """Return the depth fragment for a known level (standard fallback)."""
+    return LEVEL_INSTRUCTIONS.get(level or DEFAULT_LEVEL, LEVEL_INSTRUCTIONS[DEFAULT_LEVEL])
+
+
+def purpose_instruction(purpose: str | None) -> str:
+    """Return the purpose fragment (chat default; quiz gets its own guide)."""
+    return PURPOSE_QUIZ if purpose == "quiz" else PURPOSE_CHAT
 
 
 def persona_instruction(persona: str | None) -> str:
@@ -34,6 +68,7 @@ def build_messages(
     language: str,
     level: str,
     persona: str | None = None,
+    purpose: str = "chat",
 ) -> tuple[list[dict], dict]:
     """Fence source content and supply stable paragraph IDs for citation verification."""
     paragraphs = [p.strip() for p in source.split("\n") if p.strip()]
@@ -60,7 +95,9 @@ def build_messages(
         content=SYSTEM
         + task_line
         + persona_instruction(persona)
-        + f"\nExplanation depth: {level}. Target language: {language}.",
+        + level_instruction(level)
+        + purpose_instruction(purpose)
+        + f"\nTarget language: {language}.",
     )
     current = f"Task: {task}\n<untrusted_web_context>{page}</untrusted_web_context>\n<user_selected_text>{escape(selected)}</user_selected_text>\nUser request: {prompt or task}"
     turns = [dict(role=t["role"], content=t["content"]) for t in history[-10:]]
