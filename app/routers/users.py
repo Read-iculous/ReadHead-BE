@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Response
 
 from app.core.auth import Principal, get_current_user
 from app.core.logging import request_id_context
+from app.schemas.feedback import SystemFeedbackCreateRequest
 from app.schemas.responses import (
     Envelope,
     ReadingInsightsResponse,
@@ -21,7 +22,13 @@ from app.schemas.user import (
     UserSettingUpdateRequest,
     UserUpdateRequest,
 )
-from app.services import auth_service, export_service, insight_service, user_service
+from app.services import (
+    auth_service,
+    export_service,
+    feedback_service,
+    insight_service,
+    user_service,
+)
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -65,15 +72,21 @@ async def usage(
     period: Literal["day", "week", "month", "hour"] = "day",
     from_: date | None = Query(None, alias="from"),
     to: date | None = None,
+    date_: date | None = Query(None, alias="date"),
+    tz_offset_minutes: int = Query(0, ge=-840, le=840),
     current: Principal = Depends(get_current_user),
 ) -> dict:
     """Read the authenticated owner's AI usage aggregates (BE-20).
 
     `day`/`week`/`month` return DAILY rows in the `from`/`to` window (the FE
-    groups weeks/months itself); `hour` ignores `from`/`to` and returns
-    hourly rows for the rolling last 24 hours (dashboard chart).
+    groups weeks/months itself); `hour` returns hourly rows — with `date`
+    set, the 24 UTC buckets covering that LOCAL calendar day shifted by
+    `tz_offset_minutes` (F-MODEL-3, diag 2026-12-19), else the legacy
+    rolling last 24 hours (dashboard chart).
     """
-    return await user_service.get_usage(current, period, from_, to)
+    return await user_service.get_usage(
+        current, period, from_, to, hour_date=date_, tz_offset_minutes=tz_offset_minutes
+    )
 
 
 @router.delete("/me", status_code=204)
@@ -138,3 +151,25 @@ async def update_settings(
 ) -> dict:
     """Apply a version-checked partial update."""
     return await user_service.update_settings(current, data)
+
+
+@router.post("/me/feedback")
+async def submit_feedback(
+    data: SystemFeedbackCreateRequest, current: Principal = Depends(get_current_user)
+) -> dict:
+    """Submit one free-form system feedback (F-FDBK, portal account page).
+
+    General rate bucket; stored verbatim for admin triage (no AI rating —
+    that is the separate `ai_feedback` channel).
+    """
+    return await feedback_service.submit_system_feedback(current, data)
+
+
+@router.get("/me/feedback")
+async def my_feedback(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=50),
+    current: Principal = Depends(get_current_user),
+) -> dict:
+    """The owner's own feedback submissions, newest first."""
+    return await feedback_service.list_own_system_feedback(current, page, page_size)

@@ -398,7 +398,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Spec v2 fields (BE-36, Live)**: two extension-surface preferences from the FE Spec v2 (FE gap register **GAP-08**, owner decision 2026-12-07 — the BE owns the fields, so the FE can stop treating them as device-local):
   - `presentation_mode` — which surface hosts the extension chat: `bubble` (default, in-page floating bubble) or `side_panel` (Chrome side panel). Any other value returns `422 VALIDATION_ERROR` with `field="presentation_mode"`; the DB CHECK constraint mirrors the enum.
   - `auto_quiz_enabled` (default `false`): automatic quiz generation during reading. The FE keeps it opt-in.
-  - Both are persisted and synced like any other settings field: PATCH omitting them leaves stored values unchanged, and `/sync` push/pull round-trips them (§8.2).
+  - `quiz_prompt_enabled` (default `true`): opt-out for the FE-13 bottom-of-article quiz completion prompt — the chip that offers a comprehension quiz when the reader reaches the end of a long article. Independent of `proactive_assistance_enabled` in the data model (each assist feature has its own switch); the FE Settings UI nests it as a sub-row of the proactive master toggle. Distinct from `auto_quiz_enabled` (FE-36 auto-generation): this field only removes the *suggestion* chip, never the quiz surfaces themselves.
+  - All three are persisted and synced like any other settings field: PATCH omitting them leaves stored values unchanged, and `/sync` push/pull round-trips them (§8.2).
 - **Re-render config (BE-38, Live)**: the on-demand page re-render feature (pretext Reader overlay, ADR-024) — two fields persisted and synced like any other settings field:
   - `rerender_enabled` (default `false`): master switch. It gates the on-page **Re-render button** in the extension (the overlay never runs automatically — activation is always an explicit user press per page) and the config sub-rows in Settings.
   - `rerender_config` (JSONB): the full `@chenglou/pretext` parameter surface, exposed **verbatim** (owner decision 2026-12-18 — NOT mapped onto the legacy `accessibility_profile`, which stays untouched for contract stability):
@@ -493,7 +494,8 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 - **Data caveats**: Numbers may be under-counted for streams cancelled mid-flight before the provider's usage frame; missing usage metadata stores zeros. `usage_daily` is NOT part of `/sync` (§8).
 - **Privacy guard**: Admin endpoints expose NO per-user usage in the MVP; this endpoint serves only the authenticated owner.
 - **Auth**: Required
-- **Query Params**: `period=day` (`day` | `month`), `from=YYYY-MM-DD`, `to=YYYY-MM-DD` (defaults: current day / current month; bounded range e.g. max 366 days → out-of-range returns `422 VALIDATION_ERROR`)
+- **Query Params**: `period=day` (`day` | `month` | `week` | `hour`), `from=YYYY-MM-DD`, `to=YYYY-MM-DD` (defaults: current day / current month; bounded range e.g. max 366 days → out-of-range returns `422 VALIDATION_ERROR`)
+- **Hour buckets (F-MODEL-3, Live since 2026-12-19)**: `period=hour` additionally accepts `date=YYYY-MM-DD` + `tz_offset_minutes` (minutes EAST of UTC, e.g. `420` for UTC+7) → returns the 24 UTC hour buckets covering that LOCAL calendar day (each item's `date` is the ISO UTC hour; the FE re-keys to the viewer's wall clock). Without `date`, the legacy rolling-last-24h window applies. Comparisons run against `timezone('UTC', bucket_hour)` — never the raw timestamptz column, whose naive bounds would shift with the PG session timezone.
 - **Response**: `200 OK`
   ```json
   {
@@ -600,6 +602,24 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
 - **Error codes**: `401 INVALID_CREDENTIALS` (wrong `current_password` — no hash change, no revocation; consistent with login §2.2 and change-email §3.5), `422 VALIDATION_ERROR` (`new_password` out of 8–72 bytes or containing NUL; missing `current_password` on an account that HAS a password, with `field="current_password"`).
 - **Status**: **Live since BE-29**; dual-auth first-time set completed 2026-12-11 (validation follow-up).
+
+### 3.10 POST `/api/v1/users/me/feedback` (System Feedback — F-FDBK, **Live since 2026-12-19**)
+- **Description**: Submit one free-form system feedback (bug report / suggestion / question) from the Web Portal account page. Stored verbatim in `system_feedback` for admin triage (§5.6); NOT the per-message AI rating channel (§5.4). Submissions are never AI prompts — Privacy Mode does not suppress them.
+- **Auth**: Required (general rate bucket)
+- **Request Body**:
+  ```json
+  {"category": "bug", "message": "Chart Ngày về 0 mỗi sáng.", "page_url": "https://portal/dashboard"}
+  ```
+  `category` ∈ `bug | suggestion | question | other` (default `other`); `message` 5–4000 chars (required); `page_url` optional context (≤2048 chars, auto-filled by the FE with `location.href`).
+- **Response**: `200 OK` — `{"data": {id, user_id, category, message, page_url, status: "open", created_at, updated_at}}`
+- **Error codes**: `422 VALIDATION_ERROR` (message length, unknown category).
+- **Status**: Live since 2026-12-19 (migration `0022_add_system_feedback`).
+
+### 3.11 GET `/api/v1/users/me/feedback` (Own System Feedback — F-FDBK, **Live since 2026-12-19**)
+- **Description**: The authenticated owner's own submissions, newest first, with their triage status — the account page renders this so a report never disappears into a void.
+- **Auth**: Required
+- **Query Params**: `page` (default 1), `page_size` (default 20, max 50)
+- **Response**: `200 OK` — paginated envelope (`items`, `total`, `page`, `page_size`, `total_pages`); each item has NO `user_email` (the owner knows who they are).
 
 ---
 
@@ -803,6 +823,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "bypass_protection": false
   }
   ```
+- **Per-request provider/model overrides (F-MODEL-2, Live since 2026-12-18)**: the request additionally accepts optional `provider` and `model` — the content script forwards the persisted Side Panel ModelSelector pick so the dwell hint follows the model the user chose. Resolution mirrors §6.1/§5.1 (explicit provider wins over `settings.default_provider`; omitted model falls back to the account default when the provider matches, else the provider's built-in default; `custom` without a resolvable model returns `422 VALIDATION_ERROR` with `field="model"`). Absent fields keep the account default.
 - **Dwell-time bound (Live since BE-31)**: `dwell_time_seconds` is bounded above at **3600** seconds; larger values return `422 VALIDATION_ERROR` with `field="dwell_time_seconds"` before any LLM dispatch.
 - **Response**: `200 OK`
   ```json
@@ -882,6 +903,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
     "bypass_protection": false
   }
   ```
+- **Per-request provider/model overrides (F-MODEL-2, Live)**: the request additionally accepts optional `provider` (`openai`/`gemini`/`claude`/`custom`) and `model` (1–200 chars) — the Side Panel's ModelSelector selection rides along with panel-triggered generations. Resolution mirrors the chat turn path: an explicit `provider` wins over `settings.default_provider`; an omitted `model` uses `settings.default_model` when the provider matches the account default, else the provider's built-in default; `custom` without a resolvable model returns `422 VALIDATION_ERROR` with `field="model"`. Absent fields (content-script triggers: the FE-13 completion chip, FE-36 dwell auto-gen) keep the account default. An override pointing at a provider without an active key returns `400 NO_ACTIVE_API_KEY`.
 - **Response**: `200 OK`
   ```json
   {
@@ -970,7 +992,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
 ### 6.4 GET `/api/v1/quiz/stats` (Quiz Statistics — BE-22, **implemented 2026-12-03**)
 - **Description**: Daily aggregate quiz statistics for the dashboard chart. Same persistent-history scope and Privacy-Mode exclusion as §6.3; same **general** rate bucket.
 - **Auth**: Required
-- **Query Params**: `from`, `to` — `YYYY-MM-DD` UTC, required bounded range (max 366 days; out-of-range returns `422 VALIDATION_ERROR`).
+- **Query Params**: `from`, `to` — `YYYY-MM-DD` UTC, required bounded range (max 366 days; out-of-range returns `422 VALIDATION_ERROR`). `bucket=hour` (dashboard line chart) instead accepts `date=YYYY-MM-DD` + `tz_offset_minutes` (F-MODEL-3, Live since 2026-12-19): the 24 UTC hour buckets covering that LOCAL calendar day, each item's `date` the ISO UTC hour; without `date` the legacy rolling-last-24h window applies.
 - **Response**: `200 OK`
   ```json
   {
@@ -1493,7 +1515,40 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   }
   ```
 
-### 9.5 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19, **implemented 2026-11-29**)
+### 9.5 GET `/api/v1/admin/system-feedback` (System Feedback Review — F-FDBK, **Live since 2026-12-19**)
+- **Description**: Review the free-form system feedback stream submitted from the portal account page (§3.10) — bug reports, suggestions, questions. Each item is enriched with the submitter's `user_email`; filterable by triage status and category. NOT the AI-rating stream (§9.4).
+- **Auth**: Required (Role `admin`)
+- **Query Params**: `page=1&page_size=50` (global pagination), `status` ∈ `open | read | resolved` (optional), `category` ∈ `bug | suggestion | question | other` (optional)
+- **Response**: `200 OK`
+  ```json
+  {
+    "data": {
+      "items": [
+        {
+          "id": "uuid",
+          "user_id": "uuid",
+          "user_email": "reader@example.com",
+          "category": "bug",
+          "message": "Chart Ngày về 0 mỗi sáng.",
+          "page_url": "https://portal/dashboard",
+          "status": "open",
+          "created_at": "2026-12-19T08:00:00Z",
+          "updated_at": "2026-12-19T08:00:00Z"
+        }
+      ],
+      "total": 1, "page": 1, "page_size": 50, "total_pages": 1
+    }
+  }
+  ```
+
+### 9.6 PATCH `/api/v1/admin/system-feedback/{feedback_id}` (System Feedback Triage — F-FDBK, **Live since 2026-12-19**)
+- **Description**: Move one submission through the triage lifecycle `open → read → resolved`. The status is never user-writable; users see it via §3.11.
+- **Auth**: Required (Role `admin`)
+- **Request Body**: `{"status": "read"}` (literal `open | read | resolved`)
+- **Response**: `200 OK` — the updated item (same shape as §9.5 rows)
+- **Error codes**: `404 NOT_FOUND` (unknown id), `422 VALIDATION_ERROR` (unknown status).
+
+### 9.7 POST `/api/v1/admin/users/{id}/send-reset-link` (Admin Password Reset Trigger — BE-19, **implemented 2026-11-29**)
 - **Description**: Lets an administrator trigger the same password-reset email a user would receive from "forgot password", backing the admin portal's reset-password-link button. The link/token mechanics, TTL (30 minutes, ADR-021) and revocation semantics are identical to `POST /auth/forgot-password` (§2.7.3): the user sets the new password themselves via `POST /auth/reset-password`; admins never set or view passwords.
 - **Anti-abuse**: Response is neutral regardless of the target's existence/state (same anti-enumeration rule). Shares the per-email resend cap (3/hour) and logs the admin actor for audit. Rate-limited by the shared auth bucket plus the per-email cap.
 - **OAuth-only accounts (dual-auth completed 2026-12-11)**: the response is the same neutral `200 OK` when the target account has no password set (social login only). The email informs the user that the account signs in via a social provider and directs them to set a first-time password in-app: open ReadHead, sign in with the social account, then Account settings → "Đặt mật khẩu" (dual-auth, `PATCH /users/me/password` §3.9 with no `current_password`). No reset token is issued against a nonexistent credential.
@@ -1506,7 +1561,7 @@ All four endpoints share anti-enumeration discipline: responses never reveal whe
   ```
 - **Error codes**: `403 FORBIDDEN_RESOURCE` (non-admin), `429 RATE_LIMIT_EXCEEDED`, `404 USER_NOT_FOUND` (only for a malformed/nonexistent ID parameter, not a registered-but-state-unknown account).
 
-### 9.6 GET `/api/v1/admin/audit-logs` (Admin Audit Trail - Live since BE-27)
+### 9.8 GET `/api/v1/admin/audit-logs` (Admin Audit Trail — Live since BE-27)
 - **Description**: Paginated view of administrative actions recorded in `admin_audit_logs` (schema §2.16): who changed which account, when, and what the outcome was. This read-only query surface is the minimum tooling to answer "who banned whom, when" — there is no frontend UI for it in the MVP; operators may query the table directly via `psql`.
 - **Auth**: Required (Role `admin`)
 - **Query Params**: `page=1&page_size=50&action=user_status_changed&target_user_id=uuid` (global pagination rules — see the header of this document)

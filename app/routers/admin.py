@@ -9,8 +9,9 @@ from app.core.auth import Principal, require_admin
 from app.core.logging import request_id_context
 from app.schemas.admin import UserStatusUpdateRequest
 from app.schemas.common import PostgresText
+from app.schemas.feedback import SystemFeedbackStatusUpdateRequest
 from app.schemas.responses import Envelope
-from app.services import admin_service
+from app.services import admin_service, feedback_service
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
 
@@ -69,6 +70,36 @@ async def feedback(
     """Read voluntary feedback after PII redaction, filterable by rating/reason."""
     return await admin_service.feedback(
         current, page, page_size, rating=rating, report_reason=report_reason
+    )
+
+
+@router.get("/system-feedback")
+async def system_feedback(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    status: Literal["open", "read", "resolved"] | None = Query(None),
+    category: Literal["bug", "suggestion", "question", "other"] | None = Query(None),
+    current: Principal = Depends(require_admin),
+) -> dict:
+    """Review the portal system-feedback stream (F-FDBK).
+
+    Free-form user submissions (bug reports / suggestions) enriched with the
+    submitter's email; filterable by triage status and category.
+    """
+    return await feedback_service.admin_list_system_feedback(
+        current, page, page_size, status=status, category=category
+    )
+
+
+@router.patch("/system-feedback/{feedback_id}")
+async def update_system_feedback(
+    feedback_id: UUID,
+    data: SystemFeedbackStatusUpdateRequest,
+    current: Principal = Depends(require_admin),
+) -> dict:
+    """Move one submission through the triage lifecycle (open → read → resolved)."""
+    return await feedback_service.admin_update_system_feedback_status(
+        current, feedback_id, data.status
     )
 
 

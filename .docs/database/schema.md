@@ -95,6 +95,7 @@ User-level configuration, accessibility profile, proactive assistance, and priva
 | `gaze_assist_enabled` | `BOOLEAN` | NO | `FALSE` | BE-35: reserved switch for the planned client-side ONNX gaze tracking (ADR-18, GZ-001..009). No behavioral effect while the feature is not shipped; stored now so the rollout needs no schema change (**Live since BE-35**) |
 | `presentation_mode` | `VARCHAR(20)` | NO | `'bubble'` | BE-36: extension chat surface presentation — `bubble` (in-page floating bubble, default) or `side_panel` (Chrome side panel); enforced by a CHECK constraint and mirrored by the request schema Literal; any other value returns `422 VALIDATION_ERROR` with `field="presentation_mode"` (**Live since BE-36**; migration `0015_spec_v2_settings_fields`) |
 | `auto_quiz_enabled` | `BOOLEAN` | NO | `FALSE` | BE-36: automatic quiz generation during reading (FE Spec v2 "Auto-gen quiz"); the FE keeps it opt-in, so the backend default is FALSE (**Live since BE-36**; migration `0015_spec_v2_settings_fields`) |
+| `quiz_prompt_enabled` | `BOOLEAN` | NO | `TRUE` | Per-feature opt-out for the FE-13 bottom-of-article quiz completion prompt ("Bạn đã đọc gần hết bài — kiểm tra mức độ hiểu bài?"). Independent of `proactive_assistance_enabled` in the data model (each assist feature has its own switch); the FE Settings UI nests it as a sub-row of the proactive master, but the backend never cross-gates the two. Default TRUE so existing users keep the prompt (**Live; migration `0021_add_quiz_prompt_enabled`**) |
 | `rerender_enabled` | `BOOLEAN` | NO | `FALSE` | BE-38: master switch for the on-demand page re-render (pretext Reader overlay, ADR-024). Gates the on-page Re-render button + the Settings sub-rows; the overlay never auto-applies (**Live since BE-38**; migration `0020_add_rerender`) |
 | `rerender_config` | `JSONB` | NO | `'{"font_family": "OpenDyslexic", "font_size": 16, "letter_spacing": 0.0, "line_height": 1.5, "bionic": true, "bionic_ratio": 0.4, "column_width": 640, "word_break": "normal"}'` | BE-38: the full `@chenglou/pretext` parameter surface, exposed verbatim (owner decision 2026-12-18 — NOT mapped onto `accessibility_profile`). Validation bounds in `RerenderConfigSchema`; partial PATCHes merge server-side (**Live since BE-38**; migration `0020_add_rerender`) |
 | `blacklisted_domains` | `JSONB` | NO | `'[]'` | List of domain patterns to ignore (Domain Blacklist Policy; no domain whitelist exists — blacklist is the only domain-level control) |
@@ -268,6 +269,21 @@ Append-only behavioral metadata of administrative actions: who changed which acc
 | `created_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Action timestamp |
 
 *(Indexes: `(actor_user_id, created_at DESC)` for "what did this admin do" history and `(target_user_id)` for "what happened to this account". Append-only in the MVP — no update/delete API; rows are written by `PATCH /admin/users/{id}/status` (§9.3), `POST /admin/users/{id}/send-reset-link` (§9.5, once BE-19 code lands) and directly by the `role_promoted_cli` CLI. **Retention: 90 days** — cleanup job is planned (deferred to a later task); until it exists, expired rows are harmless behavioral metadata. No frontend UI for the MVP; operators query via `psql` or `GET /admin/audit-logs` (endpoints §9.6).)*
+
+### 2.17 `system_feedback` (System Feedback — F-FDBK, Live since 2026-12-19; migration `0022_add_system_feedback`)
+Free-form user-submitted feedback (bug reports / suggestions / questions) from the Web Portal account page, triaged by admins (endpoints §3.10–§3.11, §9.5–§9.6). Distinct from `ai_feedback` (§2.11, per-message AI ratings). Stored verbatim — the owner writes it FOR admins to read, so it is not PII-redacted and not part of `/sync` (§8).
+| Column | Type | Nullable | Default | Description |
+|---|---|---|---|---|
+| `id` | `UUID` | NO | `gen_random_uuid()` | Primary Key |
+| `user_id` | `UUID` | NO | — | FK -> `users.id` (ON DELETE CASCADE); the submitter |
+| `category` | `VARCHAR(20)` | NO | — | Enum: `bug`, `suggestion`, `question`, `other` |
+| `message` | `TEXT` | NO | — | Free-form body (5–4000 chars, schema-enforced) |
+| `page_url` | `TEXT` | YES | NULL | Optional reproduction context auto-filled by the FE |
+| `status` | `VARCHAR(10)` | NO | `'open'` | Admin triage lifecycle: `open` → `read` → `resolved` |
+| `created_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Submission timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NO | `CURRENT_TIMESTAMP` | Last triage change |
+
+*(Indexes: `(user_id)` for the owner's own list (§3.11) and `(created_at)` for the admin's newest-first review stream (§9.5).)*
 
 ## 3. High-Volume Composite Indexes
 

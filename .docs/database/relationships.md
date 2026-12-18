@@ -198,10 +198,21 @@ erDiagram
         datetime created_at
         datetime updated_at
     }
+
+    system_feedback {
+        uuid id PK
+        uuid user_id FK
+        string category
+        text message
+        text page_url
+        string status
+        datetime created_at
+        datetime updated_at
+    }
 ```
 
 ## 2. Foreign Key & Cascade Policies
-- **User Cascade**: When a `user` is deleted, all dependent records (`oauth_accounts`, `auth_sessions`, `refresh_tokens`, `user_api_keys`, `user_settings`, `conversations`, `reading_history`, `highlights`, `quiz_records`, `ai_feedback`, `email_verification_tokens`, `password_reset_tokens`, `usage_daily`) are **CASCADED** (`ON DELETE CASCADE`).
+- **User Cascade**: When a `user` is deleted, all dependent records (`oauth_accounts`, `auth_sessions`, `refresh_tokens`, `user_api_keys`, `user_settings`, `conversations`, `reading_history`, `highlights`, `quiz_records`, `ai_feedback`, `email_verification_tokens`, `password_reset_tokens`, `usage_daily`, `system_feedback`) are **CASCADED** (`ON DELETE CASCADE`).
 - **Admin Audit Trail**: `admin_audit_logs.actor_user_id` is **CASCADED** (`ON DELETE CASCADE` — audit rows of a deleted admin actor are removed), while `admin_audit_logs.target_user_id` is **SET NULL** (`ON DELETE SET NULL` — deleting a targeted account preserves the audit row; see schema §2.16; Live since BE-27, migration `0009`).
 - **Session Cascade**: Physical deletion of an `auth_sessions` row cascades its refresh-token chain. Logout normally revokes the row instead of deleting it. Token `[session_id, user_id]` must reference the matching session owner.
 - **Conversation Cascade**: When a `conversation` is deleted, child `messages` are **CASCADED** (`ON DELETE CASCADE`).
