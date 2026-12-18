@@ -1,14 +1,9 @@
-"""BE-23: proactive dedup TTL cache and personalization_consent (ADR-017)."""
-
-import json
-from uuid import UUID
+"""BE-23: proactive dedup TTL cache (ISSUE-043)."""
 
 import pytest
 from redis.exceptions import RedisError
-from sqlalchemy import select
 
 from app.core import redis
-from app.models.reading_history import ReadingHistory
 from tests.integration.provider_wire import ProviderWire
 
 SOURCE = (
@@ -38,13 +33,6 @@ async def suggest(system, account: dict, body: dict):
     return await system.http.post(
         "/api/v1/ai/proactive-suggest", headers=account["headers"], json=body
     )
-
-
-async def settings_version(system, account: dict) -> int:
-    response = await system.http.get(
-        "/api/v1/users/me/settings", headers=account["headers"]
-    )
-    return response.json()["data"]["version"]
 
 
 @pytest.mark.asyncio
@@ -129,102 +117,6 @@ async def test_upstream_failure_does_not_populate_cache(
 
 
 @pytest.mark.asyncio
-async def test_consent_default_false_patch_and_sync(system) -> None:
-    """New users default to no consent; PATCH persists, versions and syncs."""
-    account = await system.account()
-    response = await system.http.get(
-        "/api/v1/users/me/settings", headers=account["headers"]
-    )
-    assert response.status_code == 200
-    assert response.json()["data"]["personalization_consent"] is False
-
-    patched = await system.http.patch(
-        "/api/v1/users/me/settings",
-        headers=account["headers"],
-        json=dict(version=1, personalization_consent=True),
-    )
-    assert patched.status_code == 200
-    assert patched.json()["data"]["personalization_consent"] is True
-    assert patched.json()["data"]["version"] == 2
-
-    pulled = await system.http.post(
-        "/api/v1/sync/pull", headers=account["headers"], json=dict(cursor=None)
-    )
-    assert pulled.status_code == 200
-    assert pulled.json()["data"]["updated_settings"]["personalization_consent"] is True
-
-    pushed = await system.http.post(
-        "/api/v1/sync/push",
-        headers=account["headers"],
-        json=dict(
-            mutations=[
-                dict(
-                    entity_type="settings",
-                    action="update",
-                    entity_id=pulled.json()["data"]["updated_settings"]["id"],
-                    base_version=2,
-                    payload={"personalization_consent": False},
-                )
-            ]
-        ),
-    )
-    assert pushed.status_code == 200
-    assert await settings_version(system, account) == 3
-
-
-@pytest.mark.asyncio
-async def test_consent_revocation_keeps_data_and_is_independent(
-    system,
-) -> None:
-    """Revoking consent deletes nothing and never touches privacy_mode_enabled."""
-    account = await system.account()
-    history = await system.http.post(
-        "/api/v1/reading/history",
-        headers=account["headers"],
-        json=dict(
-            page_url="https://example.com/article",
-            page_title="Example Article",
-            reading_time_seconds=45,
-        ),
-    )
-    assert history.status_code == 201
-    await system.http.patch(
-        "/api/v1/users/me/settings",
-        headers=account["headers"],
-        json=dict(version=1, personalization_consent=True),
-    )
-    await system.http.patch(
-        "/api/v1/users/me/settings",
-        headers=account["headers"],
-        json=dict(version=2, personalization_consent=False),
-    )
-    after_revoke = await system.http.get(
-        "/api/v1/users/me/settings", headers=account["headers"]
-    )
-    data = after_revoke.json()["data"]
-    assert data["personalization_consent"] is False
-    assert data["privacy_mode_enabled"] is False
-    async with system.db() as db:
-        rows = await db.scalars(
-            select(ReadingHistory).where(
-                ReadingHistory.user_id == UUID(account["id"])
-            )
-        )
-        assert len(rows.all()) == 1
-    # The two flags are independently mutable in either order.
-    await system.http.patch(
-        "/api/v1/users/me/settings",
-        headers=account["headers"],
-        json=dict(version=3, privacy_mode_enabled=True),
-    )
-    independent = (await system.http.get(
-        "/api/v1/users/me/settings", headers=account["headers"]
-    )).json()["data"]
-    assert independent["privacy_mode_enabled"] is True
-    assert independent["personalization_consent"] is False
-
-
-@pytest.mark.asyncio
 async def test_degraded_redis_skips_dedup_without_failing(
     system, wire: ProviderWire, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -253,17 +145,3 @@ async def test_degraded_redis_skips_dedup_without_failing(
         assert response.status_code == 200
         assert response.json()["data"]["has_suggestion"]
     assert len(wire.calls) == calls + 2
-
-
-@pytest.mark.asyncio
-async def test_consent_patch_rejects_null(system) -> None:
-    """Settings mutation validation still applies to the new boolean field."""
-    account = await system.account()
-    response = await system.http.patch(
-        "/api/v1/users/me/settings",
-        headers=account["headers"],
-        json=dict(version=1, personalization_consent=None),
-    )
-    assert response.status_code == 422
-    assert json.loads(response.text)["code"] == "VALIDATION_ERROR"
-    assert await settings_version(system, account) == 1

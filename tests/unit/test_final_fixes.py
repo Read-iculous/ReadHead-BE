@@ -129,7 +129,7 @@ async def test_heartbeat_comment_bridges_silent_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(ai_service, "HEARTBEAT_INTERVAL", 0.04)
-    monkeypatch.setattr(ai_service, "STALL_LIMIT", 5)
+    monkeypatch.setattr(ai_service, "STREAM_STALL_BASE", 5.0)
     events = await collect_events(monkeypatch, SilentThenTokenProvider(stall=0.12))
     heartbeats = [event for event in events if event == ai_service.HEARTBEAT_FRAME]
     assert heartbeats, "No heartbeat comment was emitted during the stall"
@@ -154,7 +154,8 @@ async def test_stalled_provider_still_times_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(ai_service, "HEARTBEAT_INTERVAL", 0.02)
-    monkeypatch.setattr(ai_service, "STALL_LIMIT", 0.05)
+    monkeypatch.setattr(ai_service, "STREAM_STALL_BASE", 0.05)
+    monkeypatch.setattr(ai_service, "STREAM_STALL_CAP", 0.05)
 
     class StalledProvider(SilentThenTokenProvider):
         async def generate_stream(self, messages, model):
