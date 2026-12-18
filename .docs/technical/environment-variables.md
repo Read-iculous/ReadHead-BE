@@ -1,4 +1,4 @@
-# Environment Variables
+﻿# Environment Variables
 
 ## 1. Configuration Reference
 All environment variables are loaded and validated at startup using Pydantic Settings (`app/core/config.py`).
@@ -52,7 +52,6 @@ All environment variables are loaded and validated at startup using Pydantic Set
 | `INSIGHT_ASSIST_RATE_THRESHOLD` | No | `2.0` | User-turns-per-visit ratio above which the assist frequency contributes a `low` signal on its own (endpoints §3.8; ADR-018 user-turn proxy) |
 | `INSIGHT_MIN_QUIZZES` | No | `2` | Minimum submitted quizzes per domain before `has_sufficient_data` becomes `true` (endpoints §3.8) |
 | `INSIGHT_MIN_TURNS` | No | `3` | Minimum user turns per domain before `has_sufficient_data` becomes `true` (endpoints §3.8) |
-| `INSIGHT_DAILY_CAP_PER_DOMAIN` | No | `2` | Maximum insight-enriched proactive responses per `(user, domain)` per 24h (Redis counter `insight_cap:{user_id}:{domain}`, TTL 24h); cap reached → the plain hint returns without the `insight` field (endpoints §5.3; ADR-018) |
 | `INSIGHT_TOP_DOMAINS` | No | `5` | Maximum `top_domains` entries returned by `GET /reading/history/stats` (endpoints §7.10) |
 | `INSIGHT_RECENT_LIMIT` | No | `10` | Maximum `recent` visits returned by `GET /reading/history/stats` (endpoints §7.10) |
 | `INSIGHT_PROACTIVE_RANGE_DAYS` | No | `90` | Trailing window over which the proactive path aggregates a domain's signal (endpoints §5.3; ADR-018) |

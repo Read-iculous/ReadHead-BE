@@ -1,4 +1,4 @@
-# Architecture Decision Records (ADRs)
+﻿# Architecture Decision Records (ADRs)
 
 ## ADR-001: Backend-Mediated AI Calls with BYOK Model
 - **Status**: Accepted
@@ -218,12 +218,9 @@
 
 ---
 
-## ADR-017: Personalization Consent & Proactive Dedup (implemented — BE-23)
-- **Status**: Accepted (implemented 2026-12-04 — migration `0009_add_personalization_consent`)
+## ADR-017: Personalization Consent & Proactive Dedup (BE-23 — consent REMOVED 2026-12-18, dedup stays)
 - **Context**: Personalizing assistance (adapting explanation level/detail to reading proficiency, improving proactive suggestions) requires using `reading_history` and AI interactions. Privacy Mode only stops *new* history writes and does not express consent to *use* existing data for personalization. Separately, ISSUE-043 showed `POST /ai/proactive-suggest` calling the LLM on every eligible dwell event, so a retry loop can burn user quota.
 - **Decision**:
-  1. **Consent column**: `user_settings.personalization_consent BOOLEAN NOT NULL DEFAULT FALSE` (migration `0009_add_personalization_consent`). Opt-in only; default off. **Independent of `privacy_mode_enabled`** — neither flag implies or toggles the other. Revocation sets the flag to `FALSE` and does NOT delete previously stored data (the client prompts the user about existing data). The flag is part of the synchronized `settings` entity, so revocation propagates to all devices, and takes effect immediately.
-  2. **Enforcement rule**: Every current and future code path that uses `reading_history` or AI interactions for personalization MUST re-read `personalization_consent` under the same `users` row lock used by settings updates (the ISSUE-015 stale-snapshot pattern) and skip personalization when it is `FALSE`. Admins see no personalization data or consent-derived views.
   3. **Purpose bound**: Consent covers exactly: (a) adapting explanation level / answer detail to the user's reading proficiency, and (b) improving proactive suggestions. Any new purpose requires revisiting this ADR.
   4. **Proactive dedup**: A Redis-only TTL cache keyed `(user_id, paragraph_hash)` (SHA-256 of the normalized paragraph) with TTL 300 seconds (5 minutes). A cache hit returns `{has_suggestion: false}` without any LLM call; the key is written only after a successfully generated suggestion. The cache is never persisted to PostgreSQL, is not part of `/sync`, and degrades silently (dedup skipped) during Redis outages. This closes ISSUE-043 (resolved-in-docs).
 - **Consequences**:
@@ -232,14 +229,13 @@
 
 ---
 
-## ADR-018: Comprehension Insights — Rule-Based, On-The-Fly Aggregates (implemented — BE-24)
+## ADR-018: Comprehension Insights — Rule-Based, On-The-Fly Aggregates (implemented — BE-24; proactive enrichment layer REMOVED 2026-12-18)
 - **Status**: Accepted (implemented 2026-12-04)
 - **Context**: The product wants a second-tier "Comprehension Insight" (Tầng 2) that tells users which domains they struggle with and lets proactive assistance adapt accordingly. A dedicated insight table or an ML pipeline would add schema, retention and privacy costs disproportionate to an MVP, and `messages` lacks a `task` column to attribute assistance requests precisely.
 - **Decision**:
   1. **On-the-fly aggregation, no new tables, no ML**: Insights are computed per `(user, domain)` at request time from `quiz_records` (quiz scores/trend) and `messages`⋈`conversations` (user-turn assistance frequency). `reading_history` dwell time is only a secondary corroborating signal — it never raises the difficulty signal alone (false-positive guard). Deleting the underlying data resets signals automatically because nothing is cached or materialized.
   2. **Access**: `GET /users/me/reading-insights?from&to` (endpoints §3.8) returns per-domain `{avg_quiz_score, quiz_trend, assist_request_rate, difficulty_signal, sample_size, has_sufficient_data}`. All thresholds (quiz windows, 0.6 decay floor, normalized turn ratios, `has_sufficient_data` minima of 2 submitted quizzes / 3 user turns) are configuration constants/env values, not hard-coded logic. Rate bucket: general API bucket.
-  3. **Consent gate (ADR-017 boundary)**: *Viewing* one's own insight requires NO consent (it is the user's own data). *Using* the insight to modulate AI behavior — the optional `insight` field on `POST /ai/proactive-suggest` (§5.3) — requires `personalization_consent == true`, re-read under the user row lock at the point of use (ADR-017 enforcement rule).
-  4. **Anti-spam (layer 3)**: Insight-driven proactive enrichment is capped at **2 per day per domain** via a Redis counter with a 24h TTL; a dismissal of this suggestion type caches a 24h suppression for that `(user, domain)`. Both are Redis-only (degraded mode skips them), never persisted, and never part of `/sync`. When the cap is reached the ordinary hint still works under the existing 5-minute dedup cache.
+  4. **Anti-spam (layer 3) — REMOVED 2026-12-18**: the insight-driven proactive enrichment (2/day/domain Redis cap + 24h dismissal cache) was removed together with `personalization_consent` (owner decision — no perceivable reader value); dashboard insights (layer 2) are unaffected.
   5. **Privacy Mode**: While enabled, no new signals are written; aggregates read only previously stored rows.
 - **Limitations (explicit)**:
   - `messages` lacks a `task` column, so `assist_request_rate` proxies assistance requests with **user-turn counts** per domain. Adding a `task` column is deferred to a future migration (would then require re-baselining the normalization).
@@ -321,3 +317,14 @@ The owner requested disabling the previous auth flow. Default development runtim
   - *Pros*: future models work with zero backend changes; aggregators (OpenRouter, Groq), local runtimes (Ollama, vLLM, LiteLLM) and self-hosted gateways are first-class; the probe guarantees a stored custom configuration actually served a completion.
   - *Cons*: model-name typos now surface as `502` after dispatch (slightly later than the old `400` before admission; the AI-bucket slot is still consumed); one custom endpoint per user; the SSRF surface grows by the user's own endpoint � accepted because BYOK means the endpoint is the user's own gateway (endpoints.md 10.7).
   - *Migration*: `0013_custom_provider_support` adds `user_api_keys.base_url`, widens the provider CHECK, and widens `user_settings.default_model` 100 -> 200.
+
+---
+
+## ADR-024: On-Demand Page Re-render on @chenglou/pretext (BE-38, 2026-12-18)
+- **Status**: Accepted - implemented (BE-38)
+- **Context**: The legacy in-page accessibility rendering (ADR-10 span-injection: OpenDyslexic / bionic / line-height auto-applied from a local-first profile) produced fragile host-DOM mutations and the spike (`ReadHead-FE/src/spike/pretext`, criteria 6/6 GO) proved `@chenglou/pretext` can own text rendering with canvas-measured precision inside a closed Shadow DOM. The owner decided (18/12) to rebuild the feature on pretext, expose its FULL parameter surface verbatim (no mapping onto the legacy `accessibility_profile`), make activation strictly on-demand (never auto-apply) and replace the old mechanism entirely.
+- **Decision**:
+  1. The BE persists two new settings fields - `rerender_enabled` (master gate, default FALSE) and `rerender_config` (JSONB pretext parameter surface: font family/size, letter spacing, line height, bionic on/off + ratio, column width, word break) - validated by `RerenderConfigSchema` and synced through `SETTINGS_FIELDS`.
+  2. `rerender_config` is a verbatim expose, NOT a mapping onto `accessibility_profile`; the legacy column stays untouched for contract stability, but its UI section and auto-apply flow are retired (the span-injection renderer survives only as a boot-time orphan-span cleaner).
+  3. Rendering itself is an extension concern: the overlay paints pretext-computed lines one-by-one (`white-space: pre`) inside closed shadow hosts, never re-wraps spans in the host DOM, and runs ONLY after the user presses the on-page Re-render button per page. `whiteSpace` is pinned in code; RTL paragraphs are skipped (no bidi in pretext by design).
+- **Consequences**: The settings surface grows by one gate + one config object (migration `0020_add_rerender`, purely additive); partial config PATCHes merge server-side like `accessibility_profile`; the FE gains a Settings section whose sub-rows lock while the master is OFF. The pretext package moved from devDependency to a real dependency bundled only into the extension content script (`dist-web` verified clean).

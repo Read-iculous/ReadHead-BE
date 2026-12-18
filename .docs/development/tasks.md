@@ -1,8 +1,7 @@
-# ReadHead-BE — Backend Implementation Task Breakdown
+﻿# ReadHead-BE — Backend Implementation Task Breakdown
 
 Implementation status: see `implementation-status.md`. Backend source for BE-01–BE-16 and BE-18 is implemented; BE-17 automated tests/coverage are explicitly deferred by the user. Acceptance criteria below remain the verification checklist, not a claim that every scenario has been tested.
 BE-20 was implemented on 2026-11-30 (usage_daily model + migration 0006, provider terminal-frame usage parsing with trailing-chunk absorption, `GET /users/me/usage`, done-event `input_tokens`/`output_tokens`). BE-19 was implemented on 2026-11-29.
-BE-21 and BE-22 are implemented (2026-12-03, migrations `0007_add_ui_language` and `0008_quiz_history`). BE-23 is implemented (2026-12-04, migration `0009_add_personalization_consent`; proactive dedup + consent) — BE-01→BE-20 are unchanged.
 BE-27, BE-28, BE-29 and BE-30 are newly added tasks; BE-01→BE-26 are unchanged. BE-27 is implemented (2026-12-04; `admin_audit_logs` + `GET /admin/audit-logs`, `400 LAST_ADMIN_LOCKOUT`, wildcard-safe `search`, telemetry `error_breakdown`, CLI audit row, migration `0011_admin_audit_and_user_search`). BE-28 is implemented (2026-12-04; optional `from`/`to`/`domain` query filters on `GET /reading/history` — inclusive UTC bounds with a 366-day ceiling and IDNA-normalized domain matching, AND-composed with `search`; query-only, no migration). BE-29 is implemented (2026-12-04; `PATCH /users/me/password` with constant-time current-password verify, registration password rule, revoke-all-sessions-except-current (`security`), `400 NO_PASSWORD_SET`, one `password_changed` audit row; no new table). BE-30 is implemented (2026-12-04; `app/cli/maintenance.py` with `purge-email-tokens`/`purge-audit-logs`/`purge-telemetry-buckets` + `all`, bounded ctid batch deletes, flags/env-configurable thresholds, cron runbook in deployment.md §8; no schema change).
 BE-27 is a newly added task documented in full but NOT yet implemented (docs complete; code pending) — BE-01→BE-26 are unchanged.
 BE-28, BE-29, BE-30 and BE-31 are newly added tasks documented in full; BE-28, BE-29 and BE-30 are implemented, and BE-31 was implemented on 2026-12-04 (sync batch limits + lock-contention 503, model whitelist, dwell cap, SSE topology docs) — BE-01→BE-27 are unchanged.
@@ -582,50 +581,43 @@ Phase 17: Measurement & Evaluation Enablement (NFRs / VT-13, VT-18)
 ---
 
 ### [BE-23] Proactive Dedup + Personalization Consent
+
+> **Update 2026-12-18**: the `personalization_consent` column and its enforcement were REMOVED (migration `0019_drop_consent`, owner decision — see migrations.md). Only the proactive dedup TTL cache from this task remains live.
 - **Feature Reference**: Feature G (`FR-PRV-01~06`), BG-05, ADR-017; ISSUE-015/ISSUE-043; `.docs/api/endpoints.md` §3.4, §5.3
-- **Description**: Close ISSUE-043 with a Redis TTL dedup cache in front of the proactive LLM call (keyed `(user_id, paragraph_hash)`, TTL 300s; hit → `{has_suggestion: false}` without calling the LLM), and implement `personalization_consent` (ADR-017) as an independent opt-in column in `user_settings` enforced under the user row lock before any personalization use.
 - **Plan & Codebase**:
   - `app/services/ai_service.py` (`evaluate_proactive_suggestion` path): before any provider dispatch, compute a SHA-256 hash of the normalized paragraph text and check Redis key `proactive_dedup:{user_id}:{paragraph_hash}`. On hit, return `{"has_suggestion": false}` immediately. On a completed suggestion, `SET` the key with TTL 300 seconds (5 minutes); upstream errors write nothing. Cache is Redis-only — no DB persistence, no schema change for the cache itself, skipped silently in Redis degraded mode.
-  - `app/models/user_setting.py` + a follow-up revision after `0007_add_ui_language` (BE-22/BE-23 share): add `personalization_consent BOOLEAN NOT NULL DEFAULT FALSE`.
-  - `app/schemas/user.py` + `app/services/user_service.py`: expose `personalization_consent` in settings GET/PATCH and the sync entity; boolean validation; revocation sets the flag to FALSE without deleting any stored data; update paths go through the ADR-013 user-row lock so the new value is immediately effective for concurrent content writes (ISSUE-015 re-read pattern).
-  - Personalization enforcement rule (ADR-017): any current or future code path that reads `reading_history` or AI interactions to personalize behavior (adapt explanation level/detail, improve proactive suggestions) MUST re-read `personalization_consent` under the user row lock and skip personalization when FALSE; admins see no personalization data.
 - **Acceptance Criteria**:
   - Calling `/ai/proactive-suggest` twice with the same paragraph within 300 seconds results in exactly one LLM dispatch; the second call returns `{has_suggestion: false}` (asserted via provider call-counting with synthetic HTTP).
   - After the 300-second TTL expires, the same paragraph triggers a fresh LLM call; different paragraphs never share a cache entry; failed upstream calls do not populate the cache.
   - The dedup cache never touches PostgreSQL and `/sync` behavior is unchanged.
-  - New users default to `personalization_consent: false`; PATCH to `true`/`false` persists and increments `version`; the field travels through `/sync/pull` and `/sync/push` settings payloads.
   - Revoking consent does NOT delete `reading_history`/conversation/AI-interaction rows (data remains intact after revoke) and does not toggle `privacy_mode_enabled`; the two flags are independently mutable.
   - A consent flip concurrent with a content write is observed under the user lock: personalization behavior re-reads consent after acquiring the lock (no stale snapshot).
 - **Verification / Screenshot**:
   - Test: new `tests/integration/test_proactive_dedup_consent.py` (cache hit without provider call, TTL expiry re-dispatch, per-user/per-paragraph isolation, consent default/revoke/sync, independence from privacy mode, lock-ordered re-read) plus `tests/integration/test_ai_quiz_oauth_admin.py` regressions.
-  - Screenshot: Redis CLI showing `proactive_dedup:*` keys with TTL 300 alongside a `user_settings` row with `personalization_consent`; provider-call-count assertion output proving one dispatch per dedup window.
 
 ---
 
 ## Phase 13: Insights, Export & History Management Hardening (Feature I/G extension)
 
 ### [BE-24] Reading Stats & Comprehension Insights
+
+> **Update 2026-12-18**: the proactive `insight` enrichment (layer 3: consent gate + 2/day/domain cap + 24h dismissal + `/ai/proactive/dismiss`) was REMOVED (owner decision — see migrations.md). Dashboard insights (§3.8) remain live.
 - **Feature Reference**: Feature I (`FR-HIS-01~06`), Feature G (`FR-PRV-01~06`), BG-03/BG-08, ADR-018; `.docs/api/endpoints.md` §3.8, §5.3, §7.10
 - **Description**: Expose `GET /reading/history/stats?from&to` (on-the-fly reading statistics) and `GET /users/me/reading-insights?from&to` (rule-based per-domain comprehension insight aggregates computed from `quiz_records` + `messages`⋈`conversations` — no new table, no ML), and add the optional consent-gated `insight` enrichment with a 2/day/domain anti-spam cap to `POST /ai/proactive-suggest` (ADR-018).
 - **Plan & Codebase**:
   - `app/services/reading_service.py` + `app/routers/reading.py`: `GET /reading/history/stats` — bounded UTC date-range aggregate of `reading_history` (`articles_count`, `total_reading_time_seconds`, host-normalized `top_domains` capped at 5, bounded `recent` list). No dedicated stats table; general API bucket.
   - `app/services/insight_service.py` (new) + `app/routers/users.py`: `GET /users/me/reading-insights` — per-`(user, domain)` aggregates: quiz decay (avg of latest 5 quizzes vs previous 5; avg < 0.6 AND declining → `difficulty_signal` medium/high), `assist_request_rate` (user-turns per domain normalized by visits; `messages` has no `task` column, so user-turns are the proxy per ADR-018), `has_sufficient_data` (false when < 2 submitted quizzes AND < 3 user turns). Dwell alone never raises the signal.
-  - `app/core/config.py`: all thresholds as configurable constants/env (`INSIGHT_QUIZ_WINDOW`, `INSIGHT_DIFFICULTY_THRESHOLD`, `INSIGHT_MIN_QUIZZES`, `INSIGHT_MIN_TURNS`, `INSIGHT_DAILY_CAP_PER_DOMAIN`, …) — no hard-coded rule values.
-  - `app/services/ai_service.py` (proactive path): after the plain hint, aggregate the current domain on-the-fly; attach `insight: {domain_difficulty, suggested_action}` ONLY when `personalization_consent == true` re-read under the user row lock (ADR-017), the daily cap (Redis counter `insight_cap:{user_id}:{domain}`, TTL 24h) is not exhausted, and no 24h dismissal cache (`insight_dismissed:{user_id}:{domain}`) exists. Cap reached or dismissed → omit `insight`; the ordinary hint still functions under the existing 5-minute dedup cache. Redis degraded mode skips cap/dismissal checks.
   - No migration: no new table is introduced (insights are on-the-fly; ADR-018).
 - **Acceptance Criteria**:
   - `GET /reading/history/stats` returns the documented shape; UTC date boundaries are inclusive; a range over 366 days returns `422 VALIDATION_ERROR`; after `DELETE /reading/history` the aggregate resets to zero on the next call.
   - `GET /users/me/reading-insights` with **insufficient data** (e.g. 1 submitted quiz, 1 user turn) returns the domain with `has_sufficient_data: false` and its `sample_size` — never an error and never a fabricated difficulty signal. Missing/invalid `from`/`to` or a range over 366 days returns `422 VALIDATION_ERROR` (same rule as `GET /reading/history/stats`).
-  - **Consent gate**: with `personalization_consent = false` the insights endpoint still returns data (viewing needs no consent), while `POST /ai/proactive-suggest` never includes the `insight` field; with consent `true` (re-read under the user lock, verified against a concurrent consent flip) the field may appear.
   - **False-positive guard**: a domain with high dwell time but no low/declining quiz scores and no elevated assist rate yields `difficulty_signal: "none"`/`"low"` — dwell alone never triggers `medium`/`high`.
-  - **Daily cap**: the 3rd insight-enriched proactive response for the same domain within 24h omits `insight` while the plain hint still returns; the cap counter is keyed per `(user, domain)` with TTL 24h.
   - **Dismissal**: after a dismissal of an insight-type suggestion, subsequent proactive responses for that domain omit `insight` for 24h; the 5-minute paragraph dedup behavior for plain hints is unchanged.
   - **Privacy Mode**: with Privacy Mode enabled no new signals are written; aggregates read only previously stored rows (test: generate pre-toggle data, toggle privacy, verify insights still computed from old rows and no new rows appear).
   - **Reset**: bulk-deleting conversations and deleting history immediately changes the next insights response (on-the-fly, no stale cache).
   - Both endpoints are throttled by the general bucket, not the AI bucket.
 - **Verification / Screenshot**:
   - Test: new `tests/integration/test_reading_insights.py` (empty/insufficient data, decay rule windows, consent gating under lock, cap + dismissal TTLs, privacy mode, reset-after-delete, rate bucket) plus `tests/integration/test_ai_quiz_oauth_admin.py` proactive regressions.
-  - Screenshot: Swagger UI showing `GET /users/me/reading-insights` JSON and a proactive response with the optional `insight` object; Redis CLI showing `insight_cap:*`/`insight_dismissed:*` keys with TTL 24h.
 
 ---
 
@@ -854,3 +846,12 @@ Phase 17: Measurement & Evaluation Enablement (NFRs / VT-13, VT-18)
 - **Scenarios & Edge Cases**: PATCH omitting both fields must not change stored values; unknown enum value for `presentation_mode` returns `422` with the canonical message; fields absent in an old client's sync push must not be nulled (partial-update semantics, same as BE-35 fields).
 - **Acceptance Criteria**: `GET /users/me/settings` returns both fields with backend defaults; PATCH persists both; `/sync` pull/push round-trips them; FE can stop treating the two settings as device-local (remove the GAP-08 caveat from FE docs).
 - **Verification / Screenshot**: pytest additions covering default values, PATCH persistence, enum rejection, sync round-trip; curl transcript of `GET`/`PATCH /users/me/settings` showing both fields.
+
+### [BE-38] Re-render (pretext Reader overlay) settings fields (OPEN)
+- **Feature Reference**: owner decision 2026-12-18 - the page re-render is rebuilt on `@chenglou/pretext` (canvas-measured Reader overlay in a closed Shadow DOM). The FE side is tracked in the FE repo (Settings section + on-page Re-render pill); the BE owns the persisted fields.
+- **Status**: Implemented (2026-12-18) - migration `0020_add_rerender` (head), 236 unit tests pass, live smoke via `GET/PATCH /users/me/settings`.
+- **Description**: Add `rerender_enabled BOOLEAN DEFAULT FALSE` + `rerender_config JSONB` (the full pretext parameter surface, exposed verbatim - owner decision: NOT mapped onto `accessibility_profile`) to `user_settings`; both join `SETTINGS_FIELDS` so `/sync` push/pull carries them.
+- **Validation**: `RerenderConfigSchema` (`app/schemas/user.py`) bounds - `font_family` Literal (`OpenDyslexic`/`system_sans`/`system_serif`), `font_size` 12..28, `letter_spacing` -0.5..4, `line_height` 1..3, `bionic_ratio` 0.1..0.6, `column_width` 320..800, `word_break` Literal (`normal`/`keep-all`); violations return `422 VALIDATION_ERROR` with the offending field.
+- **Semantics**: `rerender_enabled` gates the extension's on-page Re-render button (the overlay NEVER auto-applies - on-demand only, per page); partial `rerender_config` PATCHes merge server-side (same rule as `accessibility_profile`).
+- **Acceptance Criteria**: `GET /users/me/settings` returns both fields with defaults; a partial config PATCH persists only the changed knobs and bumps `version`; out-of-range values return 422; `/sync` round-trips both fields.
+- **Verification**: pytest unit suite (236 pass); curl PATCH `{rerender_enabled: true, rerender_config: {font_size: 18, bionic_ratio: 0.5}}` -> stored object keeps the other 6 knobs at defaults (live-verified 2026-12-18).
