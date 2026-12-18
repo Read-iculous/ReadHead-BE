@@ -103,6 +103,13 @@ class UserSetting(Identity, Updated, Base):
     auto_quiz_enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false")
     )
+    # Per-feature assist toggle (BE-35 tradition): opt-out for the FE-13
+    # bottom-of-article quiz completion prompt. Independent of
+    # `proactive_assistance_enabled` in the data model — the FE Settings UI
+    # nests it as a sub-row, but the backend never cross-gates the two.
+    quiz_prompt_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true")
+    )
     # BE-38: pretext Reader overlay (on-demand, per-page activation).
     rerender_enabled: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false")

@@ -39,6 +39,7 @@ SETTINGS_FIELDS = (
     "gaze_assist_enabled",
     "presentation_mode",
     "auto_quiz_enabled",
+    "quiz_prompt_enabled",
     "rerender_enabled",
     "rerender_config",
     "blacklisted_domains",

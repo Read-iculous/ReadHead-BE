@@ -75,6 +75,8 @@ class UserSettingUpdateRequest(RequestModel):
     # BE-36: Spec v2 chat-surface presentation + auto-quiz opt-in.
     presentation_mode: Literal["bubble", "side_panel"] | None = None
     auto_quiz_enabled: bool | None = None
+    # Per-feature assist toggle: FE-13 quiz completion prompt opt-out.
+    quiz_prompt_enabled: bool | None = None
     # BE-38: pretext Reader overlay (on-demand page re-render).
     rerender_enabled: bool | None = None
     rerender_config: RerenderConfigSchema | None = None
