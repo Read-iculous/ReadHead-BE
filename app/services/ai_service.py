@@ -22,7 +22,6 @@ from app.core.ai.errors import provider_error
 from app.core.ai.factory import DEFAULT_MODELS, ProviderFactory
 from app.core.ai.grounding import attribution, build_messages
 from app.core.auth import Principal, revalidate_principal
-from app.core.config import get_settings
 from app.core.database import transaction
 from app.core.exceptions import AppException
 from app.core.security import utcnow
@@ -543,12 +542,20 @@ async def complete_source(
     bypass: bool,
     max_tokens: int = 4096,
     purpose: str = "chat",
+    provider_override: str | None = None,
+    model_override: str | None = None,
 ) -> str:
-    """Run non-streaming quiz/proactive generation through the same policy and key gateway."""
+    """Run non-streaming quiz/proactive generation through the same policy and key gateway.
+
+    `provider_override`/`model_override` mirror the chat turn resolution
+    (line ~116): an explicit pick wins; an omitted model falls back to the
+    account default when the provider matches, else the provider's built-in
+    default (`None` for custom → the caller must supply a model).
+    """
     async with transaction() as db:
         settings = await settings_for(db, principal.user_id)
         enforce(settings, url, text, bypass)
-        provider_name = settings.default_provider
+        provider_name = provider_override or settings.default_provider
         if provider_name is None:
             # default_provider was reset to NULL after its key was deleted (§4.3).
             raise AppException(
@@ -558,7 +565,20 @@ async def complete_source(
             )
         key, base_url = await active_credential(db, principal.user_id, provider_name)
         provider = ProviderFactory.create(provider_name, key, base_url)
-        model = settings.default_model
+        model = model_override or (
+            settings.default_model
+            if provider_name == settings.default_provider
+            else DEFAULT_MODELS[provider_name]
+        )
+        if not model:
+            # BE-33 parity with the turn path: a custom endpoint has no
+            # universal default — the caller must send an explicit model.
+            raise AppException(
+                422,
+                "VALIDATION_ERROR",
+                "Model is required for the custom provider",
+                "model",
+            )
         messages, _ = build_messages(
             "chat",
             text,
@@ -612,6 +632,8 @@ async def proactive(principal: Principal, data: ProactiveSuggestRequest) -> dict
         data.paragraph_text,
         "Return one short optional hint (at most two sentences) about the hardest concept. Do not perform any action.",
         data.bypass_protection,
+        provider_override=data.provider,
+        model_override=data.model,
     )
     await redis.proactive_mark(
         str(principal.user_id), paragraph_hash, PROACTIVE_DEDUP_TTL_SECONDS

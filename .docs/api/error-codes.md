@@ -96,6 +96,7 @@ Token semantics: unknown/already-consumed → `*_INVALID`; known-but-past-expiry
 | `403` | `UPSTREAM_KEY_INVALID` | Provider rejected the stored user key with an auth error while a stream was already running (`POST /ai/stream` mid-stream `event: error`; implemented). Validate/pre-flight key checks keep `400 KEY_VALIDATION_FAILED`. Distinct from `UPSTREAM_AI_ERROR` so clients route to key management. Key is not auto-deleted | Live |
 | `502` | `UPSTREAM_AI_ERROR` | Provider API (OpenAI/Gemini/Claude) returned an error; on `POST /api-keys/{provider}/validate`, detail `"provider unreachable"` means the provider could not be reached — not that the key is bad | Live |
 | `502` | `UPSTREAM_QUOTA_EXCEEDED` | User's provider quota/credit has been exhausted. A provider-side `429` returned mid-stream maps onto this code (endpoints §5.2) — no separate provider-429 error code exists | Live |
+| `503` | `UPSTREAM_UNAVAILABLE` | Provider-side overload/outage: a mid-stream SSE error frame with code `503`/status `UNAVAILABLE` (e.g. Gemini "high demand"). Deliberately NOT `UPSTREAM_AI_ERROR` so callers never auto-retry a re-prompt against an overloaded provider | Live |
 | `504` | `UPSTREAM_AI_TIMEOUT` | Provider took too long to begin streaming | Live |
 
 ### 2.7 Server & System Errors (`500`, `503` — Feature L)

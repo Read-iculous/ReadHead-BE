@@ -2,15 +2,29 @@
 
 from pydantic import Field, StrictInt, field_validator
 
-from app.schemas.common import PageSource, PostgresText, RequestModel, utf8
+from app.schemas.common import (
+    PageSource,
+    PostgresText,
+    Provider,
+    RequestModel,
+    utf8,
+)
 
 
 class QuizGenerateRequest(PageSource):
-    """Create a source-grounded quiz with hidden answer keys."""
+    """Create a source-grounded quiz with hidden answer keys.
+
+    `provider`/`model` are OPTIONAL per-request overrides mirroring the chat
+    turn contract: the Side Panel's ModelSelector selection travels with the
+    generate call, while absent fields (content-script triggers: the
+    end-of-article chip, dwell auto-gen) keep the account default.
+    """
 
     page_text: str = Field(min_length=1)
     page_title: PostgresText | None = Field(None, min_length=1, max_length=500)
     bypass_protection: bool = False
+    provider: Provider | None = None
+    model: PostgresText | None = Field(None, min_length=1, max_length=200)
 
     @field_validator("page_text")
     @classmethod

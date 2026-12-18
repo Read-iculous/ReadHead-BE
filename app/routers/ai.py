@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from starlette.responses import Response, StreamingResponse
+from starlette.responses import StreamingResponse
 
 from app.core.ai.response import ManagedStreamingResponse
 from app.core.auth import Principal, get_current_user
